@@ -13,8 +13,9 @@ const sim = new EngineSim(VW_19_TDI_PD);
 let audioPort: MessagePort | null = null;
 const audioFrame = new Float32Array(AF.SIZE);
 let snap: SimSnapshot = sim.snapshot();
-const logRec = new LogRecorder(channelsFor(VW_19_TDI_PD.fuel));
+const logRec = new LogRecorder(channelsFor(VW_19_TDI_PD.fuel, !!VW_19_TDI_PD.drivetrain));
 const pullRec = new PullRecorder(sim.geo.displacement * VW_19_TDI_PD.cylinders * 1000, VW_19_TDI_PD.cylinders);
+pullRec.tyreRadius = VW_19_TDI_PD.drivetrain?.tyreRadius ?? 0.3;
 
 // --- adaptive rate ---
 let rateIndex = 0;
@@ -128,7 +129,28 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
       sim.repair();
       break;
     case 'damageRestore':
-      sim.damage.restore(m.load, m.stage, m.failureText);
+      sim.damage.restore(m.load, m.stage, m.failureText, m.gearboxGear ?? 0);
+      break;
+    case 'stand':
+      sim.setStand(m.stand);
+      break;
+    case 'rollerMode':
+      sim.setRollerMode(m.mode);
+      break;
+    case 'rollerTarget':
+      sim.setRollerTarget(m.kmh);
+      break;
+    case 'gear':
+      sim.requestGear(m.gear);
+      break;
+    case 'clutch':
+      sim.setClutch(m.pedal);
+      break;
+    case 'shiftMode':
+      sim.setShiftMode(m.mode);
+      break;
+    case 'pullGear':
+      sim.setPullGear(m.gear);
       break;
     case 'audioPort':
       audioPort = m.port;

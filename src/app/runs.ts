@@ -11,6 +11,13 @@ export interface RunPeaks {
   psRpm: number;
   nm: number;
   nmRpm: number;
+  /** roller runs: peak wheel power (corrected like the engine value) */
+  wheelPs: number;
+}
+
+/** short label of the test stand, e.g. "Rolle, 4. Gang" */
+export function standLabel(r: DynoRun): string {
+  return r.stand === 'roller' ? `Rolle, ${r.gear ?? '?'}. Gang` : 'Motorprüfstand';
 }
 
 /** correction factor of a run for a norm */
@@ -34,7 +41,9 @@ export function runPeaks(r: DynoRun, norm: CorrectionNorm): RunPeaks {
       nmRpm = r.rpm[i];
     }
   }
-  return { ps, psRpm, nm, nmRpm };
+  let wheelPs = 0;
+  if (r.wheelPs) for (const v of r.wheelPs) wheelPs = Math.max(wheelPs, v * f);
+  return { ps, psRpm, nm, nmRpm, wheelPs };
 }
 
 /** Saved dyno runs per engine (IndexedDB), comparison selection, records. */

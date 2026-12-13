@@ -26,6 +26,8 @@ export const PROFILE_KEYS: ProfileKey[] = [
 ];
 
 const MAX_CYL = 16;
+/** teeth of the driving gear on the input shaft per gear (typical 5-speed FWD box) */
+const MESH_TEETH = [11, 18, 25, 31, 35];
 const C_HOT = 520; // m/s speed of sound in the hot manifold
 const C_COOL = 420; // m/s in the cooler tail pipe
 
@@ -148,6 +150,25 @@ export class EngineSynth {
   private clank = 0;
   private readonly clankLp: Biquad;
 
+  // drivetrain on the roller (phase 3b): gear whine, tyre/roller noise, clutch slip, grinding shift
+  private readonly dtOn: Smoother;
+  private readonly inRpm: Smoother;
+  private readonly gearLoad: Smoother;
+  private readonly kmh: Smoother;
+  private readonly slipAmt: Smoother;
+  private readonly whineDmg: Smoother;
+  private readonly meshF: Smoother;
+  private meshPhase = 0;
+  private readonly tyreBp: Biquad;
+  private readonly tyreLp: Biquad;
+  private readonly slipBp: Biquad;
+  private readonly crunchBp: Biquad;
+  private readonly crunchBp2: Biquad;
+  private crunchEnv = 0;
+  private crunchTarget = 0;
+  private crunchPhase = 0;
+  private lastGrind = -1;
+
   // starter
   private starterPhase = 0;
   private readonly starterLp: Biquad;
@@ -220,6 +241,19 @@ export class EngineSynth {
     this.hissLp = new Biquad(sr).lowpass(7000, 0.7);
     this.clankLp = new Biquad(sr).lowpass(2500, 0.8);
 
+    this.dtOn = s(0.15);
+    this.inRpm = s(0.03);
+    this.gearLoad = s(0.05);
+    this.kmh = s(0.05);
+    this.slipAmt = s(0.04);
+    this.whineDmg = s(0.3);
+    this.meshF = s(0.03);
+    this.tyreBp = new Biquad(sr).bandpass(420, 0.9);
+    this.tyreLp = new Biquad(sr).lowpass(1400, 0.7);
+    this.slipBp = new Biquad(sr).bandpass(900, 1.4);
+    this.crunchBp = new Biquad(sr).bandpass(3200, 2.2);
+    this.crunchBp2 = new Biquad(sr).bandpass(1300, 3);
+
     this.starterLp = new Biquad(sr).lowpass(1800, 0.7);
     this.starterGear = new Biquad(sr).bandpass(2600, 2);
 
@@ -270,6 +304,18 @@ export class EngineSynth {
     const fail = fr[AF.FAIL];
     if (this.lastFail >= 0 && fail > this.lastFail) this.clank = 1;
     this.lastFail = fail;
+    this.dtOn.target = fr[AF.DT_ON];
+    this.inRpm.target = fr[AF.IN_RPM];
+    this.gearLoad.target = fr[AF.GEAR_LOAD];
+    this.kmh.target = fr[AF.KMH];
+    this.slipAmt.target = fr[AF.SLIP];
+    this.whineDmg.target = fr[AF.WHINE_DMG];
+    const g = fr[AF.GEAR] | 0;
+    // mesh frequency of the engaged gear pair: input shaft speed × teeth of the driving gear
+    if (g > 0) this.meshF.target = (fr[AF.IN_RPM] / 60) * MESH_TEETH[Math.min(MESH_TEETH.length, g) - 1];
+    const grind = fr[AF.GRIND];
+    if (this.lastGrind >= 0 && grind > this.lastGrind) this.crunchTarget = 1;
+    this.lastGrind = grind;
   }
 
   private updateTone(depth: number, resonance: number): void {
@@ -497,6 +543,47 @@ export class EngineSynth {
         } else this.clankLp.process(0);
       }
 
+      // --- drivetrain (roller) ---
+      let dt = 0;
+      const dtOn = this.dtOn.next();
+      const inRpm = this.inRpm.next();
+      const gLoad = this.gearLoad.next();
+      const kmh = this.kmh.next();
+      const slipA = this.slipAmt.next();
+      const wDmg = this.whineDmg.next();
+      const mf = this.meshF.next();
+      if (dtOn > 0.001) {
+        // gear whine: quiet under no load, louder pulling (and much louder on a damaged gear)
+        this.meshPhase += Math.min(9000, mf) / sr;
+        if (this.meshPhase >= 1) this.meshPhase -= 1;
+        const spin = Math.min(1, inRpm / 600);
+        const mp = 2 * Math.PI * this.meshPhase;
+        const whineA = spin * (0.004 + 0.012 * Math.min(1.5, gLoad) + 0.05 * wDmg) * (mf < 8000 ? 1 : Math.max(0, 1 - (mf - 8000) / 1000));
+        dt += (Math.sin(mp) + 0.3 * Math.sin(2 * mp) + wDmg * 0.4 * Math.sin(0.5 * mp)) * whineA;
+        // tyres on the roller: broadband rumble rising with speed
+        const v = Math.min(1.6, kmh / 120);
+        dt += this.tyreLp.process(this.tyreBp.process(this.noise2.next())) * v * v * 0.5;
+        // clutch slip: dry rasp
+        dt += this.slipBp.process(this.noise.next()) * slipA * 0.35;
+        dt *= dtOn;
+      } else {
+        this.tyreLp.process(this.tyreBp.process(0));
+        this.slipBp.process(0);
+      }
+      // grinding shift: rattling metallic crunch ~0.3 s, soft attack (no clicks)
+      this.crunchEnv += (this.crunchTarget - this.crunchEnv) * (250 / sr);
+      this.crunchTarget *= 1 - 9 / sr;
+      if (this.crunchEnv > 1e-5 || this.crunchTarget > 1e-5) {
+        this.crunchPhase += 190 / sr;
+        if (this.crunchPhase >= 1) this.crunchPhase -= 1;
+        const rattle = 0.45 + 0.55 * Math.max(0, Math.sin(2 * Math.PI * this.crunchPhase));
+        const cn = this.noise.next();
+        dt += (this.crunchBp.process(cn) * 0.9 + this.crunchBp2.process(cn) * 0.6) * rattle * this.crunchEnv * 0.8;
+      } else {
+        this.crunchBp.process(0);
+        this.crunchBp2.process(0);
+      }
+
       // --- starter ---
       let st = 0;
       if (starter > 0.001) {
@@ -513,7 +600,7 @@ export class EngineSynth {
 
       // --- mix ---
       let dry = exh * gExh + nail * gNail + tick * gTick + mech * gMech + intake * gIntake +
-        whistle * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech;
+        whistle * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech + dt * gMech;
       dry = this.dc.process(dry);
       this.room.process(dry * 0.25);
       const m = gMaster * fade;

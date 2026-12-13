@@ -25,6 +25,26 @@ export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void
   f[AF.HISS] = fx.hiss;
   f[AF.HISS_CYL] = fx.hissCyl;
   f[AF.FAIL] = sim.damage.failCount;
+  const dr = sim.drive;
+  if (dr && s.stand === 'roller') {
+    f[AF.DT_ON] = 1;
+    f[AF.GEAR] = dr.gear;
+    f[AF.IN_RPM] = dr.gear > 0 ? dr.inputRpm() : 0;
+    f[AF.GEAR_LOAD] = Math.min(1.5, Math.abs(dr.clutchTorque) / 250);
+    f[AF.KMH] = dr.speedKmh;
+    f[AF.SLIP] = dr.locked ? 0 : Math.min(1, (Math.abs(dr.slip) * Math.abs(dr.clutchTorque)) / 15000);
+    f[AF.GRIND] = dr.ev.grindCount;
+    f[AF.WHINE_DMG] = fx.gearWhine;
+  } else {
+    f[AF.DT_ON] = 0;
+    f[AF.GEAR] = 0;
+    f[AF.IN_RPM] = 0;
+    f[AF.GEAR_LOAD] = 0;
+    f[AF.KMH] = 0;
+    f[AF.SLIP] = 0;
+    f[AF.WHINE_DMG] = 0;
+    if (dr) f[AF.GRIND] = dr.ev.grindCount;
+  }
   for (let i = 0; i < 4; i++) {
     f[AF.COMB_RATE + i] = s.combRate[i] ?? 0;
     f[AF.PEVO + i] = s.pEvo[i] ?? 1;

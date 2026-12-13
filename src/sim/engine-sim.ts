@@ -10,6 +10,7 @@ import { lookup2D } from './table';
 import { SoiSearch, VtgLearner } from './tools';
 import { WarningLights, type LightReason } from './warnings';
 import { DamageModel, type DamageInputs } from './damage';
+import { Drivetrain, type PullPhase, type RollerMode, type ShiftMode, type Stand } from './drivetrain';
 
 export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
 
@@ -99,6 +100,39 @@ export interface SimSnapshot {
   /** smoke colours from damage 0..1 */
   oilSmoke: number;
   waterSmoke: number;
+  /** engine stalled (counter, increments on every stall) */
+  stallCount: number;
+  // --- roller dyno / drivetrain (Phase 3b) ---
+  stand: Stand;
+  hasDrivetrain: boolean;
+  rollerMode: RollerMode;
+  shiftMode: ShiftMode;
+  gear: number;
+  pullGear: number;
+  clutchPedal: number;
+  clutchLocked: boolean;
+  /** clutch slip relative to engine speed, % */
+  slipPct: number;
+  clutchTempC: number;
+  clutchTorqueNm: number;
+  speedKmh: number;
+  targetKmh: number;
+  wheelOmega: number;
+  /** torque/power at the roller surface (wheel), what the roller dyno measures */
+  wheelNm: number;
+  wheelPs: number;
+  rollerPhase: PullPhase;
+  rollerPullFinished: boolean;
+  coastC0: number;
+  coastC1: number;
+  coastValid: boolean;
+  /** gearbox grind counter (audio), refused action hint + counter (UI) */
+  grindCount: number;
+  shiftHint: string;
+  shiftHintCount: number;
+  /** damaged gear (0 = none), gearbox whine from damage 0..1 */
+  damagedGear: number;
+  gearWhine: number;
 }
 
 /**
@@ -139,6 +173,11 @@ export class EngineSim {
   readonly soiSearch: SoiSearch;
   readonly lights: WarningLights;
   readonly damage: DamageModel;
+  /** clutch + gearbox + roller dyno (only for engines with drivetrain data) */
+  readonly drive: Drivetrain | null;
+  /** engine was running since the last start (for stall detection) */
+  private everRan = false;
+  stallCount = 0;
   private readonly dIn: DamageInputs;
   private readonly rng: () => number;
   private readonly ctx: CylinderContext;
@@ -210,9 +249,11 @@ export class EngineSim {
     this.soiSearch = new SoiSearch();
     this.lights = new WarningLights(def);
     this.damage = new DamageModel(def);
+    this.drive = def.drivetrain ? new Drivetrain(def.drivetrain) : null;
+    if (this.drive) this.drive.redline = def.governor.endRpm;
     this.dIn = {
       dt: 0, rpm: 0, running: false, coolantC: 20, oilC: 20, oilPressureBar: 0, mapBarAbs: 1, turboRpm: 0, turboMaxRpm: def.turbo.maxRpm,
-      egtC: 20, soiBtdc: 0, mg: 0, torqueNm: 0, pMax: new Float64Array(def.cylinders), tExhC: new Float64Array(def.cylinders),
+      egtC: 20, soiBtdc: 0, mg: 0, torqueNm: 0, pMax: new Float64Array(def.cylinders), tExhC: new Float64Array(def.cylinders), clutchTempC: 0,
     };
     this.dyno.pullEnd = def.governor.startRpm;
     this.reset(85);
@@ -239,6 +280,7 @@ export class EngineSim {
     this.lambdaAvg = 99;
     this.smokeK = 0;
     this.lights.reset();
+    this.drive?.reset();
     for (const c of this.cylinders) {
       c.p = AMB.p;
       c.closed = false;
@@ -268,6 +310,7 @@ export class EngineSim {
     if (this.damage.fx.seized) return; // broken: only "Reparieren" helps
     this.fuelEnable = true;
     if (this.rpm < 500) {
+      this.everRan = false;
       this.starterOn = true;
       this.starterTime = 0;
     }
@@ -290,6 +333,45 @@ export class EngineSim {
     this.dyno.targetRpm = Math.min(this.def.governor.endRpm, Math.max(800, rpm));
   }
 
+  // --- roller dyno / drivetrain (Phase 3b) ---
+  setStand(st: Stand): void {
+    if (!this.drive) return;
+    this.drive.setStand(st);
+    this.dyno.setMode('free', this.rpm, this.def.governor.startRpm);
+  }
+
+  setRollerMode(m: RollerMode): void {
+    const d = this.drive;
+    if (!d || d.stand !== 'roller') return;
+    if (m === 'pull') {
+      d.setPull(true, this.def.governor.endRpm);
+      return;
+    }
+    if (d.mode === 'pull') d.setPull(false, 0);
+    d.mode = m;
+    if (m === 'hold') d.targetKmh = Math.max(10, Math.round(d.speedKmh / 5) * 5);
+  }
+
+  setRollerTarget(kmh: number): void {
+    if (this.drive) this.drive.targetKmh = Math.max(0, Math.min(220, kmh));
+  }
+
+  requestGear(g: number): void {
+    this.drive?.requestGear(g, this.rpm, this.def.governor.endRpm);
+  }
+
+  setClutch(pedal: number): void {
+    if (this.drive) this.drive.pedalUser = Math.max(0, Math.min(1, pedal));
+  }
+
+  setShiftMode(m: ShiftMode): void {
+    if (this.drive) this.drive.shiftMode = m;
+  }
+
+  setPullGear(g: number): void {
+    if (this.drive) this.drive.pullGear = Math.max(1, Math.min(this.drive.maxGear, g));
+  }
+
   get runState(): RunState {
     if (!this.keyOn) return 'off';
     if (this.starterOn) return 'crank';
@@ -303,7 +385,11 @@ export class EngineSim {
     const rpm = this.rpm;
     const turbo = this.turbo;
     const thermal = this.thermal;
-    const pedalEff = this.dyno.pullActive ? 100 : this.pedal;
+    const dr = this.drive && this.drive.stand === 'roller' ? this.drive : null;
+    const onRoller = !!dr && dr.stand === 'roller';
+    const pedalEff = onRoller
+      ? dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal
+      : this.dyno.pullActive ? 100 : this.pedal;
 
     // --- glow + starter ---
     if (this.glowRemaining > 0) this.glowRemaining = Math.max(0, this.glowRemaining - dt);
@@ -387,13 +473,28 @@ export class EngineSim {
     // --- starter motor (via ring gear) ---
     const starterTorque = cranking ? Math.max(0, 280 * (1 - rpm / 400)) : 0;
 
-    // --- dyno ---
-    this.dyno.step(dt, rpm, this.fuelEnable && rpm > 400);
+    if (dr) {
+      // --- roller stand: engine → clutch → gearbox → wheels on the roller ---
+      this.dyno.brakeTorque = 0;
+      this.omega = dr.step(dt, gasTorque - frictionTorque + starterTorque, this.omega, def.inertia, this.fuelEnable, def.idleRpm);
+    } else {
+      // --- dyno ---
+      this.dyno.step(dt, rpm, this.fuelEnable && rpm > 400);
 
-    // --- crank dynamics ---
-    const net = gasTorque - frictionTorque + starterTorque - this.dyno.brakeTorque;
-    this.omega += (net / this.totalInertia) * dt;
+      // --- crank dynamics ---
+      const net = gasTorque - frictionTorque + starterTorque - this.dyno.brakeTorque;
+      this.omega += (net / this.totalInertia) * dt;
+    }
     if (this.omega < 0) this.omega = 0;
+    // --- stall: below ~250 rpm the idle governor cannot catch it any more ---
+    if (this.fuelEnable && !cranking) {
+      if (rpm > 600) this.everRan = true;
+      else if (this.everRan && rpm < 250) {
+        this.fuelEnable = false;
+        this.everRan = false;
+        this.stallCount++;
+      }
+    }
     this.crank = newCrank;
 
     // cycle-averaged brake torque of the engine (what the dyno would measure in steady state)
@@ -441,6 +542,12 @@ export class EngineSim {
     x.egtC = this.thermal.egt;
     x.soiBtdc = this.ecu.soiBtdc;
     x.mg = this.ecu.mgActual;
+    const drv = this.drive;
+    x.clutchTempC = drv ? drv.clutchTempC : 0;
+    if (drv && drv.ev.gearboxLoad > 0) {
+      this.damage.addGearboxLoad(drv.ev.gearboxLoad, drv.ev.gearboxReason, drv.ev.gearboxGear);
+      drv.ev.gearboxLoad = 0;
+    }
     x.torqueNm = this.torqueDisplay;
     for (let i = 0; i < this.cylinders.length; i++) {
       const r = this.cylinders[i].report;
@@ -457,6 +564,13 @@ export class EngineSim {
       c.leak = fx.leak[i];
       c.extraVolume = fx.clearanceAdd[i] * clearance;
       c.burn = fx.burn[i];
+    }
+    if (this.drive) {
+      const dd = this.drive.dmg;
+      dd.clutchFactor = fx.clutchFactor;
+      dd.damagedGear = fx.damagedGear;
+      dd.gearboxStage = fx.gearboxStage;
+      dd.gearBroken = fx.gearboxStage >= 2;
     }
     this.turbo.damageEff = fx.turboEff;
     this.turbo.damageFriction = fx.turboFriction;
@@ -524,6 +638,10 @@ export class EngineSim {
       lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20, damageMaxPct: 0,
       damageLoad: new Array<number>(this.damage.parts.length).fill(0), damageStage: new Array<number>(this.damage.parts.length).fill(0),
       seized: false, damageEnabled: true, pistonTempC: new Array<number>(n).fill(20), oilSmoke: 0, waterSmoke: 0,
+      stallCount: 0, stand: 'engine', hasDrivetrain: !!this.drive, rollerMode: 'road', shiftMode: 'auto', gear: 0, pullGear: 4,
+      clutchPedal: 0, clutchLocked: false, slipPct: 0, clutchTempC: 40, clutchTorqueNm: 0, speedKmh: 0, targetKmh: 60, wheelOmega: 0,
+      wheelNm: 0, wheelPs: 0, rollerPhase: '', rollerPullFinished: false, coastC0: 0, coastC1: 0, coastValid: false,
+      grindCount: 0, shiftHint: '', shiftHintCount: 0, damagedGear: 0, gearWhine: 0,
     };
     const rpm = this.rpm;
     s.t = this.time;
@@ -598,6 +716,37 @@ export class EngineSim {
     s.damageEnabled = D.enabled;
     s.oilSmoke = D.fx.oilSmoke;
     s.waterSmoke = D.fx.waterSmoke;
+    s.stallCount = this.stallCount;
+    s.damagedGear = D.fx.damagedGear;
+    s.gearWhine = D.fx.gearWhine;
+    const dr = this.drive;
+    if (dr) {
+      s.stand = dr.stand;
+      s.rollerMode = dr.mode;
+      s.shiftMode = dr.shiftMode;
+      s.gear = dr.gear;
+      s.pullGear = dr.pullGear;
+      s.clutchPedal = dr.pedal;
+      s.clutchLocked = dr.locked;
+      s.slipPct = this.omega > 1 && dr.gear > 0 && !dr.locked ? Math.min(100, Math.abs(dr.slip / this.omega) * 100) : 0;
+      s.clutchTempC = dr.clutchTempC;
+      s.clutchTorqueNm = dr.clutchTorque;
+      s.speedKmh = dr.speedKmh;
+      s.targetKmh = dr.targetKmh;
+      s.wheelOmega = dr.omegaW;
+      s.wheelNm = dr.stand === 'roller' ? dr.wheelTorqueAvg : 0;
+      s.wheelPs = dr.stand === 'roller' ? Math.max(0, dr.wheelTorqueAvg * dr.omegaW * PS_PER_W) : 0;
+      s.rollerPhase = dr.phase;
+      s.rollerPullFinished = dr.pullFinished;
+      dr.pullFinished = false;
+      s.coastC0 = dr.coastC0;
+      s.coastC1 = dr.coastC1;
+      s.coastValid = dr.coastValid;
+      s.grindCount = dr.ev.grindCount;
+      s.shiftHint = dr.ev.hint;
+      s.shiftHintCount = dr.ev.hintCount;
+      if (dr.stand === 'roller') s.pedalEffective = dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal;
+    }
     s.ambientMbar = AMB.p / 100;
     s.ambientC = AMB.t - 273.15;
     return s;

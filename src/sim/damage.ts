@@ -9,7 +9,7 @@ import type { EngineDefinition } from '../data/engines/types';
  * Thermal parts (piston) recover slowly while clearly below their limit and not yet damaged;
  * fatigue (rods, turbo, gasket) never recovers – like the real thing.
  */
-export type PartKind = 'piston' | 'rod' | 'bearing' | 'turbo' | 'gasket';
+export type PartKind = 'piston' | 'rod' | 'bearing' | 'turbo' | 'gasket' | 'gearbox' | 'clutch';
 
 export interface PartInfo {
   id: string;
@@ -26,6 +26,10 @@ export function damageParts(def: EngineDefinition): PartInfo[] {
   out.push({ id: 'bearing', kind: 'bearing', cyl: -1, label: 'Pleuellager' });
   out.push({ id: 'turbo', kind: 'turbo', cyl: -1, label: 'Turbolader' });
   out.push({ id: 'gasket', kind: 'gasket', cyl: -1, label: 'Zylinderkopfdichtung' });
+  if (def.drivetrain) {
+    out.push({ id: 'gearbox', kind: 'gearbox', cyl: -1, label: 'Getriebe' });
+    out.push({ id: 'clutch', kind: 'clutch', cyl: -1, label: 'Kupplung' });
+  }
   return out;
 }
 
@@ -47,6 +51,8 @@ export interface DamageInputs {
   /** per cylinder: last cycle peak pressure (bar) and exhaust gas temp (°C) */
   pMax: Float64Array;
   tExhC: Float64Array;
+  /** clutch lining temperature (°C), 0 if no drivetrain */
+  clutchTempC: number;
 }
 
 export interface DamageEvent {
@@ -101,6 +107,8 @@ export const LIMITS = {
   gasketBar: 190,
   gasketBoostAbs: 2.6,
   gasketCoolantC: 115,
+  /** clutch lining: wear starts above this temperature (°C) */
+  clutchOnsetC: 250,
 };
 
 /** effects for the physics / audio, derived from the stages (read by EngineSim each step) */
@@ -129,6 +137,12 @@ export interface DamageEffects {
   hissCyl: number;
   /** engine seized / broken: cannot run until repaired */
   seized: boolean;
+  /** drivetrain: clutch capacity factor, damaged gear (1…n) and gearbox stage */
+  clutchFactor: number;
+  damagedGear: number;
+  gearboxStage: number;
+  /** audio: gearbox whine 0..1 (damaged bearings/teeth) */
+  gearWhine: number;
 }
 
 export class DamageModel {
@@ -149,10 +163,19 @@ export class DamageModel {
   failureText = '';
   private readonly n: number;
   private readonly heatFactor: readonly number[];
+  /** drivetrain part indices (-1 = none) */
+  readonly iGearbox: number;
+  readonly iClutch: number;
+  /** last gearbox abuse (reason text + gear) for the report */
+  private gearboxReason = '';
+  private gearboxGear = 0;
+  private clutchWorstC = 0;
 
   constructor(def: EngineDefinition) {
     this.parts = damageParts(def);
     this.n = def.cylinders;
+    this.iGearbox = this.parts.findIndex((p) => p.kind === 'gearbox');
+    this.iClutch = this.parts.findIndex((p) => p.kind === 'clutch');
     const np = this.parts.length;
     this.load = new Float64Array(np);
     this.stage = new Uint8Array(np);
@@ -165,7 +188,22 @@ export class DamageModel {
       leak: new Float64Array(this.n), clearanceAdd: new Float64Array(this.n), burn: new Float64Array(this.n).fill(1),
       turboEff: 1, turboFriction: 1, coolantHeatW: 0, frictionNm: 0, oilSmoke: 0, waterSmoke: 0,
       knock: 0, knockCyl: 0, turboGrind: 0, hiss: 0, hissCyl: 0, seized: false,
+      clutchFactor: 1, damagedGear: 0, gearboxStage: 0, gearWhine: 0,
     };
+  }
+
+  /** damaged gear (for saving the state) */
+  get damagedGearNo(): number {
+    return this.gearboxGear;
+  }
+
+  /** gearbox abuse from the drivetrain (grinding, over-revving downshift) */
+  addGearboxLoad(amount: number, reason: string, gear: number): void {
+    if (this.iGearbox < 0 || amount <= 0) return;
+    this.load[this.iGearbox] += amount;
+    this.gearboxReason = reason;
+    if (gear > 0) this.gearboxGear = gear;
+    this.overTime[this.iGearbox]++;
   }
 
   /** "Reparieren": everything back to new */
@@ -173,6 +211,9 @@ export class DamageModel {
     this.load.fill(0);
     this.stage.fill(0);
     this.overTime.fill(0);
+    this.gearboxGear = 0;
+    this.gearboxReason = '';
+    this.clutchWorstC = 0;
     for (const w of this.worst) w.value = 0;
     this.pistonTemp.fill(90);
     this.failureText = '';
@@ -181,7 +222,8 @@ export class DamageModel {
   }
 
   /** restore a saved state (persisted across reloads) */
-  restore(load: number[], stage: number[], failureText: string): void {
+  restore(load: number[], stage: number[], failureText: string, gearboxGear = 0): void {
+    this.gearboxGear = gearboxGear;
     for (let i = 0; i < this.parts.length; i++) {
       this.load[i] = load[i] ?? 0;
       this.stage[i] = stage[i] ?? 0;
@@ -309,6 +351,14 @@ export class DamageModel {
       }
     }
 
+    // --- clutch: lining wears fast once it is overheated by slipping ---
+    if (this.iClutch >= 0 && x.clutchTempC > LIMITS.clutchOnsetC) {
+      const sct = (x.clutchTempC - LIMITS.clutchOnsetC) / 40;
+      this.load[this.iClutch] += ((sct * sct) / 60) * dt;
+      this.clutchWorstC = Math.max(this.clutchWorstC, x.clutchTempC);
+      this.overTime[this.iClutch] += dt;
+    }
+
     // --- stages ---
     for (let i = 0; i < this.parts.length; i++) {
       if (this.load[i] > 2.2) this.load[i] = 2.2;
@@ -355,6 +405,16 @@ export class DamageModel {
         reason = w.value > 100
           ? `Wellendrehzahl bis ${w.value.toFixed(0)} % der Nenndrehzahl (Ladedruck ${w.boost.toFixed(2)} bar abs), ${t.toFixed(0)} s überdreht. Abgastemperatur ${w.egt.toFixed(0)} °C.`
           : `Abgastemperatur bis ${w.egt.toFixed(0)} °C vor der Turbine (Grenze ${LIMITS.turboHotC} °C), ${t.toFixed(0)} s darüber.`;
+        break;
+      case 'gearbox': {
+        const g = this.gearboxGear;
+        title = stage === 1 ? `Getriebe: ${g}. Gang beschädigt (Synchronring/Zähne)` : `Getriebe: ${g}. Gang zerstört`;
+        reason = `${this.gearboxReason}. ${stage === 1 ? 'Der Gang heult und springt unter Last raus.' : 'Der Gang lässt sich nicht mehr einlegen.'}`;
+        break;
+      }
+      case 'clutch':
+        title = stage === 1 ? 'Kupplung verbrannt – rutscht durch' : 'Kupplung zerstört – kein Kraftschluss';
+        reason = `Belag bis ~${this.clutchWorstC.toFixed(0)} °C (Verschleiß ab ${LIMITS.clutchOnsetC} °C), ${t.toFixed(0)} s überhitzt – zu lange schleifen lassen.`;
         break;
       case 'gasket':
         title = stage === 1 ? 'Zylinderkopfdichtung undicht' : 'Zylinderkopfdichtung durchgebrannt';
@@ -419,5 +479,12 @@ export class DamageModel {
     } else fx.coolantHeatW = 0;
     for (let c = 0; c < n; c++) fx.leak[c] = Math.min(0.92, fx.leak[c]);
     fx.oilSmoke = Math.min(1, fx.oilSmoke);
+    // drivetrain
+    const gb = this.iGearbox >= 0 ? this.stage[this.iGearbox] : 0;
+    fx.gearboxStage = gb;
+    fx.damagedGear = gb > 0 ? this.gearboxGear : 0;
+    fx.gearWhine = gb === 1 ? 0.6 : gb === 2 ? 1 : this.iGearbox >= 0 && this.load[this.iGearbox] > 0.5 ? 0.2 : 0;
+    const cs = this.iClutch >= 0 ? this.stage[this.iClutch] : 0;
+    fx.clutchFactor = cs === 1 ? 0.55 : cs === 2 ? 0.12 : 1;
   }
 }

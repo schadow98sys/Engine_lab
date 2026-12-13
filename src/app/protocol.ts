@@ -2,6 +2,7 @@ import type { LogBlock } from '../sim/log-recorder';
 import type { DynoRun } from '../sim/pull-recorder';
 import type { DamageEvent } from '../sim/damage';
 import type { DynoMode } from '../sim/dyno';
+import type { RollerMode, ShiftMode, Stand } from '../sim/drivetrain';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
 
@@ -26,7 +27,15 @@ export type MainToWorker =
   | { type: 'ambient'; pMbar: number; tC: number }
   | { type: 'damageEnabled'; on: boolean }
   | { type: 'repair' }
-  | { type: 'damageRestore'; load: number[]; stage: number[]; failureText: string };
+  | { type: 'damageRestore'; load: number[]; stage: number[]; failureText: string; gearboxGear?: number }
+  // roller dyno / drivetrain (Phase 3b)
+  | { type: 'stand'; stand: Stand }
+  | { type: 'rollerMode'; mode: RollerMode }
+  | { type: 'rollerTarget'; kmh: number }
+  | { type: 'gear'; gear: number }
+  | { type: 'clutch'; pedal: number }
+  | { type: 'shiftMode'; mode: ShiftMode }
+  | { type: 'pullGear'; gear: number };
 
 export interface SimPerf {
   /** current physics rate in Hz */
@@ -80,7 +89,21 @@ export const AF = {
   HISS_CYL: 31,
   /** counter: increments on every fatal failure (clank) */
   FAIL: 32,
-  SIZE: 33,
+  /** drivetrain on the roller (phase 3b) */
+  DT_ON: 33,
+  GEAR: 34,
+  /** gearbox input shaft rpm (from the wheels) */
+  IN_RPM: 35,
+  /** clutch torque / 250 Nm */
+  GEAR_LOAD: 36,
+  KMH: 37,
+  /** clutch slip power, normalised 0..1 */
+  SLIP: 38,
+  /** counter: increments on every grinding shift (crunch) */
+  GRIND: 39,
+  /** damaged gear whine 0..1 */
+  WHINE_DMG: 40,
+  SIZE: 41,
 } as const;
 
 /** Messages from main thread to the worklet (sound profile changes, analysis). */
