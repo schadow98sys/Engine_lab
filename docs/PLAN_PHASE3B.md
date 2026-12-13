@@ -1,6 +1,6 @@
 # Plan Phase 3b – Getriebe & Rollenprüfstand
 
-Status: **Entwurf, wartet auf Florians OK** (kein Code vor dem OK).
+Status: **OK von Florian (13.12.)**, Antworten in §11.
 
 Grundlage: Florians Zusatz zu Phase 3 (Punkt 6, 13.12.), Plan Phase 3 §0 (Vorschau 3b), SPEC.md.
 Ziel: Florian schaltet selbst. Neben dem Motorprüfstand gibt es einen zweiten Prüfstand **„Rolle“**:
@@ -138,3 +138,21 @@ Der Motorprüfstand bleibt wie er ist; beim Wechsel Motor ↔ Rolle wird die Sze
 8. **Kupplungs-Slider:** Senkrechter Slider neben THR (Pedal-Gefühl) – ok, oder lieber unten waagerecht?
 9. **Leistungsangabe auf der Rolle:** Motorleistung über Auslauf/Schleppverluste (wie echt) – ok?
    Normkorrektur (EWG/DIN/SAE) gilt dann wie beim Motorprüfstand.
+
+## 11. Antworten Florian (2026-12-13)
+
+1. 3D: Getriebe, Antriebswellen, Räder auf der Rolle ohne Karosserie – ja.
+2. Pull standardmäßig im 4. Gang, jeder Gang erlaubt – ja.
+3. Automatik – später (TODO in README).
+4. Rückwärtsgang – nein.
+5. Einstellbar in den Settings: **„Schalten: mit Kupplung | ohne Kupplung“**.
+   - Ohne Kupplung: Gang-Taste reicht, die Kupplung wird beim Schalten automatisch kurz getreten und sanft geschlossen
+     (Anfahren übernimmt dabei auch die Automatik-Kupplung).
+   - Mit Kupplung: du trittst selbst. Falsch schalten (Gang wechseln ohne getretene Kupplung, oder Runterschalten,
+     bei dem der Motor über die Abregeldrehzahl gerissen würde) → **Krachen** (Sound) + **Getriebeschaden**
+     (Synchronring/Zahnrad: neues Bauteil „Getriebe“ im Schadensmodell, beschädigt = Gang springt raus/heult, kaputt = Gang geht nicht mehr).
+6. Kupplung als Verschleißteil: ja – Verschleiß aus Reibarbeit + Temperatur; beschädigt = rutscht unter Last durch,
+   kaputt = überträgt kaum noch Moment. Reparieren setzt auch Kupplung + Getriebe zurück.
+7. Steigung – nein, nur flach.
+8. Kupplungs-Slider senkrecht neben THR – ja (erstmal zum Testen).
+9. Motorleistung über Auslauf/Schleppverluste – ja.
