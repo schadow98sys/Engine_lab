@@ -40,6 +40,7 @@ export class SettingsScreen {
   private fps = 0;
   private readonly normBtns = new Map<CorrectionNorm, HTMLButtonElement>();
   private damageBtn!: HTMLButtonElement;
+  private readonly shiftBtns = new Map<'auto' | 'manual', HTMLButtonElement>();
   private syncAmbient: () => void = () => undefined;
   private frames = 0;
   private fpsT = 0;
@@ -152,6 +153,12 @@ export class SettingsScreen {
       normSeg.append(b);
     }
     this.damageBtn = h('button.btn.dmg-switch', { onclick: () => app.setTestCell({ damage: !app.testCell.damage }) });
+    const shiftSeg = h('div.seg.norm-seg');
+    for (const [m, label] of [['auto', 'ohne Kupplung'], ['manual', 'mit Kupplung']] as const) {
+      const b = h('button', { text: label, onclick: () => app.setTestCell({ shiftMode: m }) });
+      this.shiftBtns.set(m, b);
+      shiftSeg.append(b);
+    }
     const cell = h('section.panel', { 'data-section': 'testcell' },
       h('h2', { text: 'Prüfstand & Umgebung' }),
       h('div.sliders', {},
@@ -161,6 +168,8 @@ export class SettingsScreen {
       h('div.row', {}, h('span.note', { text: 'Korrektur Dyno-Sheet:' }), normSeg),
       h('div.row', {}, h('span.note', { text: 'Schäden:' }), this.damageBtn,
         h('span.note', { text: 'Aus = Belastung und Warnungen laufen weiter, aber nichts geht kaputt.' })),
+      ...(app.def.drivetrain ? [h('div.row', {}, h('span.note', { text: 'Schalten (Rolle):' }), shiftSeg,
+        h('span.note', { text: 'Ohne = Kupplung geht automatisch. Mit = du trittst selbst (Slider KUPPL oder Taste c). Schalten ohne Kupplung oder Überdrehen beim Runterschalten kracht und schadet dem Getriebe.' }))] : []),
     );
     this.syncAmbient = () => {
       const t = app.testCell;
@@ -181,6 +190,7 @@ export class SettingsScreen {
     for (const [n, b] of this.normBtns) b.classList.toggle('on', n === t.norm);
     setText(this.damageBtn, t.damage ? 'an' : 'aus (Sandbox)');
     this.damageBtn.classList.toggle('on', t.damage);
+    for (const [m, b] of this.shiftBtns) b.classList.toggle('on', m === t.shiftMode);
   }
 
   private toggleMute(): void {

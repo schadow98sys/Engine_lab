@@ -44,10 +44,18 @@ window.addEventListener('keydown', (ev) => {
   else if (ev.key === 's') app.startStop();
   else if (ev.key === 'ArrowUp') app.setPedal(app.pedal + 10);
   else if (ev.key === 'ArrowDown') app.setPedal(app.pedal - 10);
+  else if (ev.key === 'e') app.shift(1);
+  else if (ev.key === 'q') app.shift(-1);
+  else if (ev.key === 'n') app.setGear(0);
+  else if (ev.key === 'c' && !ev.repeat) app.setClutch(1);
   else if (ev.key === ' ') {
     ev.preventDefault();
     app.setPedal(app.pedal > 0 ? 0 : 100);
   }
+});
+
+window.addEventListener('keyup', (ev) => {
+  if (ev.key === 'c') app.setClutch(0);
 });
 
 function frame(now: number): void {

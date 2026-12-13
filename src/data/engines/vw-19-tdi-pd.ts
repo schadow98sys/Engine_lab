@@ -194,4 +194,29 @@ export const VW_19_TDI_PD: EngineDefinition = {
     starter: 1,
     reverb: 0.25,
   },
+
+  /**
+   * Golf V 1.9 TDI (77 kW), 5-Gang-Schaltgetriebe.
+   * Übersetzungen + Achse: auto motor und sport, Golf V TDI, Technische Daten (2003).
+   * Leergewicht 1286 kg, Vmax 187 km/h, 0–100 11,3 s: auto-data.net (Golf V 5-door 1.9 TDI 105hp manual 5 speed).
+   * cw 0,32 · A 2,22 m² (Golf V Literaturwert), Reifen 195/65 R15. Wirkungsgrade, Schleppmomente,
+   * Kupplung und Trägheiten sind übliche Größenordnungen (geschätzt).
+   */
+  drivetrain: {
+    vehicle: 'Golf V (1K), 5-Gang',
+    gears: [3.78, 2.06, 1.35, 0.97, 0.74],
+    finalDrive: 3.39,
+    tyreRadius: 0.308,
+    tyre: '195/65 R15',
+    massKg: 1286 + 75,
+    cwA: 0.32 * 2.22,
+    rollRoad: 0.011,
+    rollRoller: 0.014,
+    drivenAxleShare: 0.62,
+    efficiency: [0.975, 0.978, 0.98, 0.985, 0.982],
+    dragNm: { c0: 9, c1: 0.08 },
+    clutch: { maxTorqueNm: 360, biteStart: 0.75, biteEnd: 0.25, heatCapacityJK: 2600, coolingWK: 12 },
+    inertia: { gearboxInput: 0.012, wheels: 1.6, roller: 9 },
+    rollerDiameter: 0.5,
+  },
 };

@@ -70,6 +70,27 @@ export class Shell {
   private readonly lightPopHelp: HTMLElement;
   private popIndex = -1;
   readonly mapMenu: MapMenu;
+  // --- roller dyno (Phase 3b) ---
+  private readonly standBtns = new Map<string, HTMLButtonElement>();
+  private readonly dynoCol: HTMLElement;
+  private readonly driveCol: HTMLElement;
+  private readonly clutchCol: HTMLElement;
+  private readonly clu: HTMLElement;
+  private readonly cluFill: HTMLElement;
+  private readonly cluHandle: HTMLElement;
+  private readonly cluVal: HTMLElement;
+  private readonly rollerBtns = new Map<string, HTMLButtonElement>();
+  private readonly gearVal: HTMLElement;
+  private readonly gearUp: HTMLButtonElement;
+  private readonly gearDown: HTMLButtonElement;
+  private readonly kmhVal: HTMLElement;
+  private readonly kmhUnit: HTMLElement;
+  private readonly kmhPlus: HTMLButtonElement;
+  private readonly kmhMinus: HTMLButtonElement;
+  private readonly toastEl: HTMLElement;
+  private toastTimer = 0;
+  private lastHintCount = 0;
+  private lastStallCount = 0;
 
   constructor(app: AppController) {
     this.app = app;
@@ -116,6 +137,7 @@ export class Shell {
       h('span.head-spacer'),
       h('span.slot', { title: 'Motor-Slot 1 (weitere Slots kommen mit der Garage in Phase 4)' }, h('i'), '1'),
       this.runEl,
+      this.standSeg(),
       this.xrayBtn,
       viewBtn,
     );
@@ -147,16 +169,49 @@ export class Shell {
       h('button', { text: '50', onclick: () => app.setPedal(50) }),
       h('button', { text: 'WOT', onclick: () => app.setPedal(100), title: 'Vollgas (wide open throttle)' }),
     );
+    this.dynoCol = h('div.col.dyno-col', {}, h('div.col-label', { text: 'DYNO' }), seg, this.plus, h('div.target', {}, this.targetVal, this.targetUnit), this.minus);
+
+    // --- roller: clutch pedal (manual shifting), roller mode, gear, speed target ---
+    this.cluFill = h('div.thr-fill.clu-fill');
+    this.cluHandle = h('div.thr-handle');
+    this.clu = h('div.thr.clu', { title: 'Kupplungspedal: oben = getreten (offen), unten = losgelassen' }, this.cluFill, this.cluHandle);
+    this.cluVal = h('div.col-value', { text: '0%' });
+    this.bindClutch();
+    this.clutchCol = h('div.col.clutch-col', {}, h('div.col-label', { text: 'KUPPL' }), this.cluVal, this.clu);
+    const rseg = h('div.seg');
+    for (const [m, label, title] of [
+      ['road', 'Straße', 'Rolle simuliert das Auto: Masse, Luft- und Rollwiderstand'],
+      ['hold', 'Hold', 'Rolle hält die Zielgeschwindigkeit'],
+      ['pull', 'Pull', 'Messlauf im eingelegten Gang (N → 4.), danach Auslauf = Verlustmessung'],
+    ] as const) {
+      const b = h('button', { text: label, title, onclick: () => app.setRollerMode(m) });
+      this.rollerBtns.set(m, b);
+      rseg.append(b);
+    }
+    this.gearUp = h('button.step-btn.gear-btn', { text: '▲', title: 'Hochschalten (Taste e)', onclick: () => app.shift(1) });
+    this.gearDown = h('button.step-btn.gear-btn', { text: '▼', title: 'Runterschalten (Taste q)', onclick: () => app.shift(-1) });
+    this.gearVal = h('div.gear-val', { text: 'N', title: 'Gang (n = Neutral)' });
+    this.kmhPlus = h('button.mini-btn', { text: '+', onclick: () => app.stepRollerTarget(5), title: 'Ziel +5 km/h' });
+    this.kmhMinus = h('button.mini-btn', { text: '−', onclick: () => app.stepRollerTarget(-5), title: 'Ziel −5 km/h' });
+    this.kmhVal = h('b', { text: '0' });
+    this.kmhUnit = h('span', { text: 'km/h' });
+    this.driveCol = h('div.col.drive-col', {}, h('div.col-label', { text: 'ROLLE' }), rseg,
+      this.gearUp, this.gearVal, this.gearDown,
+      h('div.kmh-row', {}, this.kmhMinus, h('div.target', {}, this.kmhVal, this.kmhUnit), this.kmhPlus));
+    this.toastEl = h('div.shift-toast.hidden');
+
     const ctrl = h('aside.ctrl', {},
       this.keyBtn,
       h('div.start-wrap', {}, this.startBtn),
+      this.clutchCol,
       h('div.col', {}, h('div.col-label', { text: 'THR' }), this.thrVal, this.thr),
-      h('div.col', {}, h('div.col-label', { text: 'DYNO' }), seg, this.plus, h('div.target', {}, this.targetVal, this.targetUnit), this.minus),
+      this.dynoCol,
+      this.driveCol,
       quick,
     );
 
     this.main = h('main.main');
-    this.root = h('div.shell', {}, nav, head, this.main, ctrl, this.mapMenu.pop);
+    this.root = h('div.shell', {}, nav, head, this.main, ctrl, this.mapMenu.pop, this.toastEl);
     app.onChange(() => this.syncStatic());
     this.syncStatic();
   }
@@ -184,6 +239,56 @@ export class Shell {
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
+  }
+
+  private standSeg(): HTMLElement {
+    const wrap = h('div.stand-seg', { title: 'Prüfstand: Motor (Wirbelstrombremse an der Kurbelwelle) oder Rolle (Getriebe + Räder)' });
+    if (!this.app.def.drivetrain) return wrap;
+    for (const [st, label] of [['engine', 'Motor'], ['roller', 'Rolle']] as const) {
+      const b = h('button', { text: label, onclick: () => this.app.setStand(st) });
+      this.standBtns.set(st, b);
+      wrap.append(b);
+    }
+    return wrap;
+  }
+
+  private bindClutch(): void {
+    const el = this.clu;
+    let active = false;
+    const setFromEvent = (ev: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      const v = 1 - (ev.clientY - r.top - 7) / Math.max(1, r.height - 14);
+      this.app.setClutch(v);
+      this.drawClutch(this.app.clutch);
+    };
+    el.addEventListener('pointerdown', (ev) => {
+      active = true;
+      el.setPointerCapture(ev.pointerId);
+      this.app.ensureAudio();
+      setFromEvent(ev);
+    });
+    el.addEventListener('pointermove', (ev) => {
+      if (active) setFromEvent(ev);
+    });
+    const end = () => {
+      active = false;
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  private drawClutch(p: number): void {
+    const pct = Math.min(100, Math.max(0, p * 100));
+    this.cluHandle.style.bottom = `calc(${pct / 100} * (100% - 14px) + 7px)`;
+    this.cluFill.style.height = `calc(${pct / 100} * (100% - 14px) + 7px)`;
+    setText(this.cluVal, `${Math.round(pct)}%`);
+  }
+
+  private toast(text: string): void {
+    setText(this.toastEl, text);
+    this.toastEl.classList.remove('hidden');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.add('hidden'), 2600);
   }
 
   private drawPedal(p: number): void {
@@ -259,7 +364,45 @@ export class Shell {
     this.startBtn.title = s.runState === 'glow' ? `Vorglühen noch ${s.glowRemaining.toFixed(1)} s – Start geht auch jetzt, dann orgelt er länger` : turning ? 'Motor abstellen' : 'Motor starten';
 
     // throttle: in pull mode the dyno forces WOT
-    this.drawPedal(s.dynoMode === 'pull' ? s.pedalEffective : this.app.pedal);
+    const roller = s.stand === 'roller';
+    this.drawPedal(s.dynoMode === 'pull' || (roller && s.rollerPhase !== '') ? s.pedalEffective : this.app.pedal);
+
+    // stand switch + roller controls
+    for (const [st, b] of this.standBtns) toggleClass(b, 'on', st === s.stand);
+    const manual = s.shiftMode === 'manual';
+    toggleClass(this.root, 'roller', roller);
+    toggleClass(this.root, 'manual', roller && manual);
+    if (roller) {
+      for (const [m, b] of this.rollerBtns) toggleClass(b, 'on', m === s.rollerMode);
+      setText(this.gearVal, s.gear === 0 ? 'N' : String(s.gear));
+      toggleClass(this.gearVal, 'dmg', s.damagedGear > 0 && s.damagedGear === s.gear);
+      this.gearUp.disabled = s.gear >= (this.app.def.drivetrain?.gears.length ?? 5) || s.rollerPhase !== '';
+      this.gearDown.disabled = s.gear <= 0 || s.rollerPhase !== '';
+      const hold = s.rollerMode === 'hold';
+      this.kmhPlus.disabled = !hold;
+      this.kmhMinus.disabled = !hold;
+      if (s.rollerPhase !== '') {
+        setText(this.kmhVal, s.speedKmh.toFixed(0));
+        setText(this.kmhUnit, s.rollerPhase === 'coast' ? 'Auslauf' : s.rollerPhase === 'settle' ? 'Start' : 'Pull');
+      } else if (hold) {
+        setText(this.kmhVal, s.targetKmh.toFixed(0));
+        setText(this.kmhUnit, 'Ziel km/h');
+      } else {
+        setText(this.kmhVal, s.speedKmh.toFixed(0));
+        setText(this.kmhUnit, 'km/h');
+      }
+      if (manual) this.drawClutch(s.clutchPedal);
+      if (s.shiftHintCount !== this.lastHintCount) {
+        this.lastHintCount = s.shiftHintCount;
+        if (s.shiftHint) this.toast(s.shiftHint);
+      }
+    } else {
+      this.lastHintCount = s.shiftHintCount;
+    }
+    if (s.stallCount !== this.lastStallCount) {
+      if (this.lastStallCount !== 0 || s.stallCount > 0) this.toast(roller ? (manual ? 'Abgewürgt! Kupplung treten, dann START' : 'Abgewürgt! Nochmal START') : 'Motor ausgegangen');
+      this.lastStallCount = s.stallCount;
+    }
 
     // dyno mode
     for (const [m, b] of this.modeBtns) toggleClass(b, 'on', m === s.dynoMode);

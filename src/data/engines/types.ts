@@ -160,4 +160,36 @@ export interface EngineDefinition {
   };
 
   sound: SoundProfile;
+  /** car + gearbox for the roller dyno (Phase 3b); engines without it only run on the engine dyno */
+  drivetrain?: DrivetrainSpec;
+}
+
+/** Vehicle and gearbox data (Phase 3b). Sources in the engine file. */
+export interface DrivetrainSpec {
+  vehicle: string;
+  /** forward gears 1…n */
+  gears: readonly number[];
+  finalDrive: number;
+  /** dynamic tyre radius (m) and tyre label */
+  tyreRadius: number;
+  tyre: string;
+  /** kerb weight + driver (kg) */
+  massKg: number;
+  /** drag coefficient × frontal area (m²) */
+  cwA: number;
+  /** rolling resistance coefficient on the road; on the roller the tyre flexes more */
+  rollRoad: number;
+  rollRoller: number;
+  /** share of the weight on the driven axle (front-wheel drive) */
+  drivenAxleShare: number;
+  /** load-dependent efficiency of gearbox + final drive per gear (direct-ish gear is best) */
+  efficiency: readonly number[];
+  /** speed-dependent drag of gearbox + axle at the wheels: c0 + c1·ω (Nm, ω in rad/s at the wheel) */
+  dragNm: { c0: number; c1: number };
+  /** clutch: max. transmissible torque (Nm) and pedal travel where it starts / ends to grip (0 = released, 1 = pressed) */
+  clutch: { maxTorqueNm: number; biteStart: number; biteEnd: number; heatCapacityJK: number; coolingWK: number };
+  /** inertias: gearbox input (clutch disc + input shaft, kg m²), wheels + driveshafts (at the wheel), roller set (at the roller) */
+  inertia: { gearboxInput: number; wheels: number; roller: number };
+  /** roller diameter (m) */
+  rollerDiameter: number;
 }

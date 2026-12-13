@@ -65,6 +65,7 @@ button { font: inherit; color: inherit; }
 
 /* ---------- shell grid ---------- */
 .shell {
+  position: relative;
   display: grid;
   grid-template-columns: var(--nav-w) 1fr var(--ctrl-w);
   grid-template-rows: var(--head-h) 1fr;
@@ -651,3 +652,43 @@ button.light { cursor: pointer; }
   .dmg-mini { height: 200px; }
   .dmg-events { max-height: 230px; }
 }
+
+/* ---------- roller dyno (Phase 3b) ---------- */
+.drive-col, .clutch-col { display: none; }
+.shell.roller .dyno-col { display: none; }
+.shell.roller .drive-col { display: flex; }
+.shell.manual { --ctrl-w: 142px; }
+.shell.manual .ctrl { grid-template-columns: 1fr 1fr 1fr; }
+.shell.manual .clutch-col { display: flex; }
+.shell.manual .key-btn, .shell.manual .start-wrap, .shell.manual .quick { grid-column: 1 / 4; }
+.clu-fill { background: linear-gradient(to top, #6a4a1c, #c98a2c 60%, #f5c06a); }
+.gear-val {
+  display: flex; align-items: center; justify-content: center; height: 26px;
+  border-radius: 8px; border: 1px solid var(--border); background: #0a0d12;
+  font-family: var(--mono); font-size: 15px; font-weight: 700; color: var(--blue-hi);
+}
+.gear-val.dmg { color: var(--red, #ff5a4f); border-color: #6a2a25; }
+.gear-btn { height: 26px; font-size: 11px; }
+.kmh-row { display: grid; grid-template-columns: 16px 1fr 16px; align-items: center; gap: 2px; }
+.mini-btn {
+  height: 22px; padding: 0; border-radius: 6px; border: 1px solid var(--border); background: var(--panel-2);
+  font-size: 12px; color: var(--text); cursor: pointer;
+}
+.mini-btn:disabled { opacity: 0.35; cursor: default; }
+.stand-seg { display: flex; border: 1px solid var(--border); border-radius: 8px; padding: 2px; gap: 2px; flex: none; }
+.stand-seg:empty { display: none; }
+.stand-seg button {
+  height: 21px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text-2);
+  font-size: 10px; cursor: pointer;
+}
+.stand-seg button.on { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px #3a4454; }
+.shift-toast {
+  position: absolute; left: 50%; top: calc(var(--head-h) + 10px); transform: translateX(-50%); z-index: 30;
+  padding: 6px 12px; border-radius: 8px; border: 1px solid #6a4a1c; background: rgba(28, 22, 14, 0.94);
+  color: #f5c06a; font-size: 11px; font-weight: 600; pointer-events: none; white-space: nowrap;
+}
+.shift-toast.hidden { display: none; }
+/* header gets narrower when the clutch column is shown: drop the slot chip (only one slot until Phase 4) */
+.shell.manual .slot { display: none; }
+.shell.manual .lights { gap: 3px; }
+.shell.manual .head .pill-btn { padding-left: 7px; padding-right: 7px; }

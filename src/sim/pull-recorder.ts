@@ -7,9 +7,18 @@ export interface DynoRun {
   engineId: string;
   mapName: string;
   createdAt: number;
-  /** engine dyno now; 'roller' comes with phase 3b */
+  /** engine dyno or roller dyno (Phase 3b) */
   stand: 'engine' | 'roller';
+  /** roller: gear of the pull */
   gear?: number;
+  /**
+   * roller only: power/torque at the wheel (measured), road speed, and the drag loss from the
+   * coast-down. `ps`/`nm` then hold the engine values calculated as wheel + loss.
+   */
+  wheelPs?: number[];
+  wheelNm?: number[];
+  kmh?: number[];
+  lossPs?: number[];
   pinned: boolean;
   ambient: { pMbar: number; tC: number };
   /** mean q/r for the EWG/ISO 1585 diesel factor */
@@ -27,8 +36,11 @@ export interface DynoRun {
   egt: number[];
 }
 
-export type RunChannel = 'nm' | 'ps' | 'lambda' | 'lambdaMin' | 'smoke' | 'boost' | 'boostTarget' | 'soi' | 'mg' | 'egt';
-const KEYS: RunChannel[] = ['nm', 'ps', 'lambda', 'lambdaMin', 'smoke', 'boost', 'boostTarget', 'soi', 'mg', 'egt'];
+export type RunChannel = 'nm' | 'ps' | 'lambda' | 'lambdaMin' | 'smoke' | 'boost' | 'boostTarget' | 'soi' | 'mg' | 'egt' | 'wheelNm' | 'wheelOmega';
+const KEYS: RunChannel[] = ['nm', 'ps', 'lambda', 'lambdaMin', 'smoke', 'boost', 'boostTarget', 'soi', 'mg', 'egt', 'wheelNm', 'wheelOmega'];
+/** channels that end up in a DynoRun as they are */
+const RUN_KEYS = ['nm', 'ps', 'lambda', 'lambdaMin', 'smoke', 'boost', 'boostTarget', 'soi', 'mg', 'egt'] as const;
+const PS_PER_W = 1 / 735.49875;
 const BIN = 50;
 const MAX_BINS = 140; // up to 7000 rpm
 
@@ -40,12 +52,17 @@ export class PullRecorder {
   private readonly sum: Record<RunChannel, Float64Array>;
   private readonly cnt = new Uint32Array(MAX_BINS);
   private active = false;
+  private roller = false;
+  private gear = 0;
   private qr = 0;
   private qrN = 0;
   /** live partial run for the sheet (bins filled so far), updated on demand */
   binsFilled = 0;
   private readonly displacementL: number;
   private readonly cylinders: number;
+
+  /** dynamic tyre radius (roller runs: road speed) */
+  tyreRadius = 0.3;
 
   constructor(displacementL: number, cylinders: number) {
     this.displacementL = displacementL;
@@ -70,14 +87,19 @@ export class PullRecorder {
    * @returns the finished run (raw values) when a pull ends, else null
    */
   sample(s: SimSnapshot): Omit<DynoRun, 'id' | 'name' | 'engineId' | 'mapName' | 'createdAt' | 'pinned'> | null {
-    const pulling = s.dynoMode === 'pull' && s.runState === 'run' && s.pedalEffective >= 99.5;
+    const roller = s.stand === 'roller';
+    const pulling = roller
+      ? s.rollerPhase !== '' && s.runState === 'run'
+      : s.dynoMode === 'pull' && s.runState === 'run' && s.pedalEffective >= 99.5;
     if (pulling && !this.active) {
       this.active = true;
+      this.roller = roller;
+      this.gear = s.gear;
       this.reset();
     }
     if (this.active && pulling) {
       // only record once the ramp is running (pull rpm reached)
-      if (s.pullRamping) {
+      if (roller ? s.rollerPhase === 'ramp' : s.pullRamping) {
         const b = Math.floor(s.rpm / BIN);
         if (b >= 0 && b < MAX_BINS) {
           const sm = this.sum;
@@ -91,6 +113,8 @@ export class PullRecorder {
           sm.soi[b] += s.soiBtdc;
           sm.mg[b] += s.mgActual;
           sm.egt[b] += s.egtC;
+          sm.wheelNm[b] += s.wheelNm;
+          sm.wheelOmega[b] += s.wheelOmega;
           this.cnt[b]++;
           // q: mg per cycle and litre; r: boost pressure ratio
           const q = (s.mgActual * this.cylinders) / this.displacementL;
@@ -103,27 +127,48 @@ export class PullRecorder {
     }
     if (this.active && !pulling) {
       this.active = false;
-      const finished = s.pullFinished || s.dynoMode === 'free';
+      const finished = this.roller ? s.rollerPullFinished && s.coastValid : s.pullFinished || s.dynoMode === 'free';
       return finished ? this.result(s) : null;
     }
     return null;
   }
 
   private result(s: SimSnapshot): Omit<DynoRun, 'id' | 'name' | 'engineId' | 'mapName' | 'createdAt' | 'pinned'> | null {
-    const out = { rpm: [] as number[] } as Record<RunChannel | 'rpm', number[]>;
-    for (const k of KEYS) out[k] = [];
+    const out = { rpm: [] as number[] } as Record<(typeof RUN_KEYS)[number] | 'rpm', number[]>;
+    for (const k of RUN_KEYS) out[k] = [];
+    const wheelPs: number[] = [];
+    const wheelNm: number[] = [];
+    const kmh: number[] = [];
+    const lossPs: number[] = [];
     for (let b = 0; b < MAX_BINS; b++) {
       const n = this.cnt[b];
       if (n < 3) continue;
-      out.rpm.push(b * BIN + BIN / 2);
-      for (const k of KEYS) out[k].push(this.sum[k][b] / n);
+      const rpm = b * BIN + BIN / 2;
+      out.rpm.push(rpm);
+      for (const k of RUN_KEYS) out[k].push(this.sum[k][b] / n);
+      if (this.roller) {
+        // roller: engine power = measured wheel power + drag losses from the coast-down
+        const tw = this.sum.wheelNm[b] / n;
+        const w = this.sum.wheelOmega[b] / n;
+        const loss = Math.max(0, s.coastC0 + s.coastC1 * w);
+        const pw = tw * w * PS_PER_W;
+        const pl = loss * w * PS_PER_W;
+        wheelPs.push(Math.max(0, pw));
+        wheelNm.push(tw);
+        kmh.push(w * this.tyreRadius * 3.6);
+        lossPs.push(pl);
+        const pe = Math.max(0, pw + pl);
+        out.ps[out.ps.length - 1] = pe;
+        out.nm[out.nm.length - 1] = (pe / PS_PER_W) / ((rpm * Math.PI) / 30);
+      }
     }
     if (out.rpm.length < 10) return null; // aborted early: not a usable run
-    return {
-      stand: 'engine',
+    const base = {
+      stand: this.roller ? ('roller' as const) : ('engine' as const),
       ambient: { pMbar: s.ambientMbar, tC: s.ambientC },
       qPerR: this.qrN ? this.qr / this.qrN : 50,
-      ...(out as Record<RunChannel | 'rpm', number[]>),
+      ...out,
     };
+    return this.roller ? { ...base, gear: this.gear, wheelPs, wheelNm, kmh, lossPs } : base;
   }
 }

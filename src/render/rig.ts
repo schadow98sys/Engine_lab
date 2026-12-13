@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { EngineDefinition } from '../data/engines/types';
 import { GLB_NODE_NAMES, type EngineVisual } from './engine-visual';
 import { Kinematics } from './kinematics';
-import { damageParts } from '../sim/damage';
+import { damageParts, type PartKind } from '../sim/damage';
 
 interface EmissiveMat {
   mat: THREE.MeshStandardMaterial;
@@ -13,7 +13,7 @@ interface EmissiveMat {
 interface DamageTarget {
   node: THREE.Object3D | null;
   mats: EmissiveMat[];
-  kind: 'piston' | 'rod' | 'bearing' | 'turbo' | 'gasket';
+  kind: PartKind;
   /** last applied visual level (avoids touching materials every frame when nothing changes) */
   applied: number;
 }
@@ -121,7 +121,8 @@ export class RiggedEngineVisual implements EngineVisual {
       else if (p.kind === 'rod') node = find(N.conrod(p.cyl + 1));
       else if (p.kind === 'bearing') node = this.crank;
       else if (p.kind === 'turbo') node = find(`${N.shellPrefix}turbo`);
-      else node = find(N.gasket);
+      else if (p.kind === 'gasket') node = find(N.gasket);
+      else node = find(p.kind); // gearbox / clutch nodes (roller stand, optional)
       const mats: EmissiveMat[] = [];
       node?.traverse((o) => {
         const mesh = o as THREE.Mesh;

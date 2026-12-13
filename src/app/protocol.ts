@@ -2,6 +2,7 @@ import type { LogBlock } from '../sim/log-recorder';
 import type { DynoRun } from '../sim/pull-recorder';
 import type { DamageEvent } from '../sim/damage';
 import type { DynoMode } from '../sim/dyno';
+import type { RollerMode, ShiftMode, Stand } from '../sim/drivetrain';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
 
@@ -26,7 +27,15 @@ export type MainToWorker =
   | { type: 'ambient'; pMbar: number; tC: number }
   | { type: 'damageEnabled'; on: boolean }
   | { type: 'repair' }
-  | { type: 'damageRestore'; load: number[]; stage: number[]; failureText: string };
+  | { type: 'damageRestore'; load: number[]; stage: number[]; failureText: string; gearboxGear?: number }
+  // roller dyno / drivetrain (Phase 3b)
+  | { type: 'stand'; stand: Stand }
+  | { type: 'rollerMode'; mode: RollerMode }
+  | { type: 'rollerTarget'; kmh: number }
+  | { type: 'gear'; gear: number }
+  | { type: 'clutch'; pedal: number }
+  | { type: 'shiftMode'; mode: ShiftMode }
+  | { type: 'pullGear'; gear: number };
 
 export interface SimPerf {
   /** current physics rate in Hz */

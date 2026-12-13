@@ -10,6 +10,7 @@ import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
 import type { DamageEvent } from '../sim/damage';
+import type { RollerMode, ShiftMode, Stand } from '../sim/drivetrain';
 import { MapManager } from './maps';
 import type { MainToWorker, SimPerf, WorkerToMain } from './protocol';
 import SimWorker from '../sim/worker.ts?worker';
@@ -30,6 +31,8 @@ export interface TestCellSettings {
   tC: number;
   norm: CorrectionNorm;
   damage: boolean;
+  /** roller dyno: shift with the clutch yourself ('manual') or the clutch works by itself ('auto') */
+  shiftMode: ShiftMode;
 }
 
 const TESTCELL_KEY = 'testcell';
@@ -46,6 +49,7 @@ interface SavedDamage {
   load: number[];
   stage: number[];
   failureText: string;
+  gearboxGear?: number;
   reports: DamageReport[];
 }
 
@@ -94,7 +98,7 @@ export class AppController {
   readonly runs: RunManager;
   readonly logChannels: readonly LogChannel[];
   private lastMapName = '';
-  testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true };
+  testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true, shiftMode: 'auto' };
 
   constructor(def: EngineDefinition) {
     this.def = def;
@@ -114,7 +118,7 @@ export class AppController {
           this.damageDirty = false;
           this.saveDamage();
         } else this.maybeSaveDamage(d.snap);
-        if (this.snap.pullFinished) {
+        if (this.snap.pullFinished || this.snap.rollerPullFinished) {
           this.pedal = 0;
           this.send({ type: 'pedal', value: 0 });
         }
@@ -155,7 +159,7 @@ export class AppController {
       if (!d || !d.load?.length) return;
       this.damageReports = d.reports ?? [];
       this.failureText = d.failureText ?? '';
-      this.send({ type: 'damageRestore', load: d.load, stage: d.stage, failureText: this.failureText });
+      this.send({ type: 'damageRestore', load: d.load, stage: d.stage, failureText: this.failureText, gearboxGear: d.gearboxGear ?? 0 });
       this.emit();
     });
   }
@@ -182,6 +186,7 @@ export class AppController {
       load: s.damageLoad.slice(),
       stage: s.damageStage.slice(),
       failureText: this.failureText,
+      gearboxGear: s.damagedGear,
       reports: this.damageReports,
     });
   }
@@ -215,6 +220,7 @@ export class AppController {
     const t = this.testCell;
     this.send({ type: 'ambient', pMbar: t.pMbar, tC: t.tC });
     this.send({ type: 'damageEnabled', on: t.damage });
+    this.send({ type: 'shiftMode', mode: t.shiftMode });
   }
 
   private recordPull(s: SimSnapshot): void {
@@ -292,6 +298,50 @@ export class AppController {
   stepTarget(delta: number): void {
     const cur = this.snap?.dynoTargetRpm ?? 2000;
     this.send({ type: 'dynoTarget', rpm: Math.round((cur + delta) / 100) * 100 });
+  }
+
+  // ---------------------------------------------------------------- roller dyno (Phase 3b)
+
+  get stand(): Stand {
+    return this.snap?.stand ?? 'engine';
+  }
+
+  setStand(st: Stand): void {
+    this.ensureAudio();
+    this.pedal = 0;
+    this.send({ type: 'pedal', value: 0 });
+    this.clutch = 0;
+    this.send({ type: 'clutch', pedal: 0 });
+    this.send({ type: 'stand', stand: st });
+  }
+
+  setRollerMode(m: RollerMode): void {
+    this.ensureAudio();
+    this.send({ type: 'rollerMode', mode: m });
+  }
+
+  stepRollerTarget(delta: number): void {
+    const cur = this.snap?.targetKmh ?? 60;
+    this.send({ type: 'rollerTarget', kmh: Math.round((cur + delta) / 5) * 5 });
+  }
+
+  /** gear up/down (delta) */
+  shift(delta: number): void {
+    this.ensureAudio();
+    const g = (this.snap?.gear ?? 0) + delta;
+    this.send({ type: 'gear', gear: g });
+  }
+
+  setGear(g: number): void {
+    this.ensureAudio();
+    this.send({ type: 'gear', gear: g });
+  }
+
+  /** clutch pedal 0 (released) … 1 (pressed) */
+  clutch = 0;
+  setClutch(p: number): void {
+    this.clutch = Math.max(0, Math.min(1, p));
+    this.send({ type: 'clutch', pedal: this.clutch });
   }
 
   toggleXray(): void {

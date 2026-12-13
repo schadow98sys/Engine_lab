@@ -8,7 +8,16 @@ import { h, setText, toggleClass } from '../dom';
 interface Tile {
   root: HTMLElement;
   val: HTMLElement;
+  label: HTMLElement;
+  unit: HTMLElement;
 }
+
+/** tiles that change meaning on the roller dyno: [engine label, unit, title] / [roller label, unit, title] */
+const SWAP: Record<string, [[string, string, string], [string, string, string]]> = {
+  timing: [['Timing', '° v.OT', 'Spritzbeginn der Haupteinspritzung'], ['Speed', 'km/h', 'Geschwindigkeit an der Rolle']],
+  qty: [['Inj qty', 'mg/H', 'Einspritzmenge pro Hub'], ['Rad', 'PS', 'Leistung an den Rädern (gemessen an der Rolle, gemittelt)']],
+  iat: [['IAT', '°C', 'Ladelufttemperatur nach Ladeluftkühler'], ['Kupplung', '°C', 'Temperatur der Kupplungsscheibe (ab ca. 250 °C Verschleiß)']],
+};
 
 const LEFT_COL = 209 + 6;
 const HINT = '<b>KEY</b> drücken, dann <b>START</b>.<br>Sound startet mit dem ersten Tipp.';
@@ -40,6 +49,7 @@ export class DynoScreen {
     damageStage: [],
   };
   private lastFrame = 0;
+  private tileMode: 'engine' | 'roller' = 'engine';
   private viewApplied = 0;
 
   constructor(app: AppController) {
@@ -67,8 +77,10 @@ export class DynoScreen {
     const tileGrid = h('div.tiles');
     const mk = (key: string, label: string, unit: string, title: string) => {
       const val = h('span.val', { text: '—' });
-      const root = h('div.panel.tile', { title }, h('div.label', { text: label }), h('div', {}, val, h('span.unit', { text: unit })));
-      this.tiles[key] = { root, val };
+      const lab = h('div.label', { text: label });
+      const un = h('span.unit', { text: unit });
+      const root = h('div.panel.tile', { title }, lab, h('div', {}, val, un));
+      this.tiles[key] = { root, val, label: lab, unit: un };
       tileGrid.append(root);
     };
     mk('power', 'Power', 'PS', 'Leistung (zyklusgemittelt)');
@@ -148,12 +160,32 @@ export class DynoScreen {
     this.wbPtr.style.left = `${lean ? 100 : pos(lam)}%`;
     this.wbTarget.style.left = `${pos(s.lambdaMin)}%`;
     const T = this.tiles;
+    const roller = s.stand === 'roller';
+    if ((roller ? 'roller' : 'engine') !== this.tileMode) {
+      this.tileMode = roller ? 'roller' : 'engine';
+      for (const k in SWAP) {
+        const [label, unit, title] = SWAP[k][roller ? 1 : 0];
+        setText(T[k].label, label);
+        setText(T[k].unit, unit);
+        T[k].root.title = title;
+      }
+    }
     setText(T.power.val, s.powerPs.toFixed(0));
     setText(T.torque.val, Math.max(0, s.torqueNm).toFixed(0));
-    setText(T.timing.val, s.mg > 0.01 ? s.soiBtdc.toFixed(1) : '—');
-    setText(T.qty.val, s.mgActual.toFixed(1));
+    if (roller) {
+      setText(T.timing.val, s.speedKmh.toFixed(0));
+      setText(T.qty.val, Math.max(0, s.wheelPs).toFixed(0));
+      setText(T.iat.val, s.clutchTempC.toFixed(0));
+      toggleClass(T.iat.root, 'warn', s.clutchTempC > 200 && s.clutchTempC <= 250);
+      toggleClass(T.iat.root, 'crit', s.clutchTempC > 250);
+    } else {
+      setText(T.timing.val, s.mg > 0.01 ? s.soiBtdc.toFixed(1) : '—');
+      setText(T.qty.val, s.mgActual.toFixed(1));
+      setText(T.iat.val, s.iatC.toFixed(0));
+      toggleClass(T.iat.root, 'warn', false);
+      toggleClass(T.iat.root, 'crit', false);
+    }
     setText(T.egt.val, s.egtC.toFixed(0));
-    setText(T.iat.val, s.iatC.toFixed(0));
     setText(T.coolant.val, s.coolantC.toFixed(0));
     setText(T.oil.val, s.oilPressureBar.toFixed(1));
     toggleClass(T.egt.root, 'warn', s.egtC > 750 && s.egtC <= 820);
