@@ -83,6 +83,8 @@ export interface SimSnapshot {
   lightReasons: LightReason[];
   ambientMbar: number;
   ambientC: number;
+  /** most loaded component (damage model), % */
+  damageMaxPct: number;
 }
 
 /**
@@ -422,7 +424,7 @@ export class EngineSim {
       mgActual: 0, airMg: 0, egrPct: 0, pilotSepDeg: 0, injDurationDeg: 0, vtgPilotPct: 0, pMaxBar: 0, combRateMax: 0,
       boostLimitBar: 2.5, boostProtect: false, egtProtect: false, injectorLimit: false, learnOn: false, learnSeconds: 0, qtProgress: -1,
       smokeK: 0, lights: new Array<number>(this.lights.ids.length).fill(0), lightFlash: new Array<number>(this.lights.ids.length).fill(0),
-      lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20,
+      lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20, damageMaxPct: 0,
     };
     const rpm = this.rpm;
     s.t = this.time;

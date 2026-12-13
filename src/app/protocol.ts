@@ -1,3 +1,4 @@
+import type { LogBlock } from '../sim/log-recorder';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
@@ -36,7 +37,8 @@ export interface SimPerf {
 export type WorkerToMain =
   | { type: 'snapshot'; snap: SimSnapshot; perf: SimPerf }
   | { type: 'learnData'; tableId: string; sum: number[]; weight: number[] }
-  | { type: 'soiResult'; result: SoiSearchResult; error?: string };
+  | { type: 'soiResult'; result: SoiSearchResult; error?: string }
+  | { type: 'log'; block: LogBlock };
 
 /** Allowed physics rates, highest first. */
 export const SIM_RATES = [20000, 15000, 10000, 7500] as const;

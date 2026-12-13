@@ -8,6 +8,7 @@ import './styles/app.css';
 import { AppController } from './app/controller';
 import { VW_19_TDI_PD } from './data/engines/vw-19-tdi-pd';
 import { DynoScreen } from './ui/screens/dyno';
+import { LogsScreen } from './ui/screens/logs';
 import { SettingsScreen } from './ui/screens/settings';
 import { TuneScreen } from './ui/screens/tune';
 import { Shell } from './ui/shell';
@@ -17,12 +18,14 @@ const shell = new Shell(app);
 const dyno = new DynoScreen(app);
 const settings = new SettingsScreen(app);
 const tune = new TuneScreen(app);
-shell.main.append(dyno.root, tune.root, settings.root);
+const logs = new LogsScreen(app);
+shell.main.append(dyno.root, tune.root, logs.root, settings.root);
 document.getElementById('app')!.append(shell.root);
 
 function syncScreens(): void {
   dyno.root.classList.toggle('active', app.screen === 'dyno');
   tune.root.classList.toggle('active', app.screen === 'tune');
+  logs.root.classList.toggle('active', app.screen === 'logs');
   settings.root.classList.toggle('active', app.screen === 'settings');
 }
 app.onChange(syncScreens);
@@ -51,6 +54,7 @@ function frame(now: number): void {
     dyno.update(s, now, app.screen === 'dyno');
     tune.update(s, now, app.screen === 'tune');
   }
+  logs.update(now, app.screen === 'logs');
   settings.update(now);
   requestAnimationFrame(frame);
 }

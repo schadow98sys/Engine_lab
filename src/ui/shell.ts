@@ -17,7 +17,7 @@ const NAV: NavDef[] = [
   { id: 'garage', label: 'Garage', icon: ICONS.garage, phase: 4 },
   { id: 'tune', label: 'Tune', icon: ICONS.tune },
   { id: 'dyno', label: 'Dyno', icon: ICONS.dyno },
-  { id: 'logs', label: 'Logs', icon: ICONS.logs, phase: 3 },
+  { id: 'logs', label: 'Logs', icon: ICONS.logs },
   { id: 'sound', label: 'Sound Lab', icon: ICONS.sound, phase: 5 },
   { id: 'builder', label: 'Builder', icon: ICONS.builder, phase: 4 },
   { id: 'learn', label: 'Learn', icon: ICONS.learn, phase: 6 },

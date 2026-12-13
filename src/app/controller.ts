@@ -1,4 +1,7 @@
 import type { CorrectionNorm } from '../sim/correction';
+import { channelsFor, type LogChannel } from '../sim/log-channels';
+import { LogBuffer } from './log-buffer';
+import type { AxisKind } from '../sim/maps/types';
 import { loadSetting, saveSetting } from './storage';
 import { AudioEngine } from '../audio/audio-engine';
 import type { EngineDefinition } from '../data/engines/types';
@@ -49,10 +52,18 @@ export class AppController {
   /** last complete dyno pull (for "Fix from pull") */
   lastPull: PullSample[] | null = null;
   private pullRec: PullSample[] = [];
+  /** set by the tune screen: open a table at the given axis values */
+  tuneJump: ((tableId: string, axes: Record<AxisKind, number>) => void) | null = null;
+  /** set by the logs screen: switch to live view */
+  logsLive: (() => void) | null = null;
   onLearnData: ((d: { tableId: string; sum: number[]; weight: number[] }) => void) | null = null;
   onSoiResult: ((r: SoiSearchResult) => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private audioRequested = false;
+  /** live data log (10 min ring buffer) */
+  readonly log: LogBuffer;
+  readonly logChannels: readonly LogChannel[];
+  private lastMapName = '';
   testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true };
 
   constructor(def: EngineDefinition) {
@@ -60,6 +71,8 @@ export class AppController {
     this.audio = new AudioEngine(def, def.sound);
     this.worker = new SimWorker();
     this.maps = new MapManager(def, (m) => this.send(m));
+    this.logChannels = channelsFor(def.fuel);
+    this.log = new LogBuffer(this.logChannels.length);
     this.worker.onmessage = (ev: MessageEvent<WorkerToMain>) => {
       const d = ev.data;
       if (d.type === 'snapshot') {
@@ -69,6 +82,13 @@ export class AppController {
         if (this.snap.pullFinished) {
           this.pedal = 0;
           this.send({ type: 'pedal', value: 0 });
+        }
+      } else if (d.type === 'log') {
+        this.log.push(d.block);
+        const name = this.maps.active.name;
+        if (name !== this.lastMapName) {
+          if (this.lastMapName !== '') this.log.addEvent({ t: this.log.tLast, kind: 'map', text: `Map: ${name}` });
+          this.lastMapName = name;
         }
       } else if (d.type === 'learnData') {
         this.onLearnData?.(d);
@@ -130,6 +150,16 @@ export class AppController {
 
   emit(): void {
     for (const fn of this.listeners) fn();
+  }
+
+  openLogs(): void {
+    this.logsLive?.();
+    this.setScreen('logs');
+  }
+
+  openTuneAt(tableId: string, axes: Record<AxisKind, number>): void {
+    this.setScreen('tune');
+    this.tuneJump?.(tableId, axes);
   }
 
   setScreen(s: ScreenId): void {
