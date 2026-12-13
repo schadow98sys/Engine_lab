@@ -41,7 +41,7 @@ export function estimateRpm(mag: Float64Array, sr: number, size: number, cylinde
   let bestScore = -Infinity;
   for (let rpm = minRpm; rpm <= maxRpm; rpm += 5) {
     const f1 = (rpm / 60) * firingOrder;
-    const w = Math.max(1.5, f1 * 0.02);
+    const w = Math.max(1.5 * (sr / size), f1 * 0.02);
     // hits on the firing harmonics minus energy between them (rejects sub-/super-harmonic candidates)
     let score = 0;
     for (let k = 1; k <= 8; k++) {

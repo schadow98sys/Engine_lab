@@ -15,8 +15,8 @@ export interface GaugeOptions {
   valueFontSize?: number;
 }
 
-const START = 135; // deg, SVG angle (0 = +x, clockwise)
-const SWEEP = 270;
+const START = 150; // deg, SVG angle (0 = +x, clockwise)
+const SWEEP = 240;
 const NS = 'http://www.w3.org/2000/svg';
 
 function el<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>): SVGElementTagNameMap[K] {
@@ -78,12 +78,12 @@ export class Gauge {
     needle.append(el('circle', { cx: c, cy: c, r: s * 0.045, fill: '#1c2027', stroke: '#454d59', 'stroke-width': 1 }));
     svg.append(needle);
     const readout = el('text', {
-      x: c, y: c + r * 0.6, 'text-anchor': 'middle', 'font-size': o.valueFontSize ?? s * 0.16,
+      x: c, y: c + r * 0.64, 'text-anchor': 'middle', 'font-size': o.valueFontSize ?? s * 0.16,
       fill: '#f2f4f7', 'font-family': 'JetBrains Mono, monospace', 'font-weight': 700,
     });
     svg.append(readout);
     const title = el('text', {
-      x: c, y: c + r * 0.8, 'text-anchor': 'middle', 'font-size': s * 0.075, fill: '#9aa3af', 'font-family': 'Inter, system-ui',
+      x: c, y: c + r * 0.84, 'text-anchor': 'middle', 'font-size': s * 0.075, fill: '#9aa3af', 'font-family': 'Inter, system-ui',
     });
     title.textContent = o.title;
     svg.append(title);

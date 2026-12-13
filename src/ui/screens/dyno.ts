@@ -103,8 +103,8 @@ export class DynoScreen {
     const lean = lam > 50 || s.mg <= 0.01;
     setText(this.wbVal, lean ? (s.runState === 'run' ? 'Schub' : '—') : lam > 9.9 ? '>9.9' : lam.toFixed(2));
     setText(this.wbSub, `Rauchgrenze ${s.lambdaMin.toFixed(2)}`);
-    // bar range λ 1.0 … 3.0
-    const pos = (l: number) => Math.min(100, Math.max(0, ((l - 1) / 2) * 100));
+    // bar range λ 0.8 … 3.0 (below ~1.1 a diesel smokes heavily)
+    const pos = (l: number) => Math.min(100, Math.max(0, ((l - 0.8) / 2.2) * 100));
     this.wbPtr.style.left = `${lean ? 100 : pos(lam)}%`;
     this.wbTarget.style.left = `${pos(s.lambdaMin)}%`;
     const T = this.tiles;

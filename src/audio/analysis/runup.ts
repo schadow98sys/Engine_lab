@@ -17,10 +17,12 @@ export interface RunUpAnalysis {
  * estimated from the firing frequency, then order levels are read at that speed.
  */
 export function analyzeRunUp(x: Float32Array, sr: number, start: number, end: number, cylinders: number, maxOrder = 12): RunUpAnalysis {
-  const size = 4096;
-  const hop = 1024;
-  const win = new Float64Array(size);
-  for (let i = 0; i < size; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (size - 1));
+  // 170 ms frames, zero-padded 4× so the low idle firing frequency (~30 Hz) is resolved
+  const frame = 8192;
+  const size = 32768;
+  const hop = 2048;
+  const win = new Float64Array(frame);
+  for (let i = 0; i < frame; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (frame - 1));
   const re = new Float64Array(size);
   const im = new Float64Array(size);
   const mag = new Float64Array(size / 2);
@@ -28,11 +30,10 @@ export function analyzeRunUp(x: Float32Array, sr: number, start: number, end: nu
   const rpms: number[] = [];
   const frames: number[][] = [];
   let prev = 0;
-  for (let p = start; p + size <= end; p += hop) {
-    for (let i = 0; i < size; i++) {
-      re[i] = x[p + i] * win[i];
-      im[i] = 0;
-    }
+  for (let p = start; p + frame <= end; p += hop) {
+    re.fill(0);
+    im.fill(0);
+    for (let i = 0; i < frame; i++) re[i] = x[p + i] * win[i];
     fft(re, im);
     for (let k = 0; k < size / 2; k++) mag[k] = Math.hypot(re[k], im[k]);
     const lo = prev ? Math.max(500, prev - 700) : 500;
@@ -46,12 +47,13 @@ export function analyzeRunUp(x: Float32Array, sr: number, start: number, end: nu
     for (let o = 0.5; o <= maxOrder + 1e-9; o += 0.5) {
       const b = Math.round((f0 * o * size) / sr);
       let m = 0;
-      for (let k = Math.max(1, b - 1); k <= Math.min(mag.length - 1, b + 1); k++) m = Math.max(m, mag[k]);
+      for (let k = Math.max(1, b - 3); k <= Math.min(mag.length - 1, b + 3); k++) m = Math.max(m, mag[k]);
       row.push(m);
     }
     frames.push(row);
   }
-  const startRpm = rpms.length ? Math.min(...rpms.slice(0, Math.max(1, Math.floor(rpms.length / 5)))) : 0;
+  const head = rpms.slice(0, Math.max(1, Math.floor(rpms.length / 5))).sort((a, b) => a - b);
+  const startRpm = head.length ? head[Math.floor(head.length / 2)] : 0;
   const peakRpm = rpms.length ? Math.max(...rpms) : 0;
   const acc = new Array<number>(maxOrder * 2).fill(0);
   let used = 0;
