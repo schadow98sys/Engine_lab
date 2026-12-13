@@ -12,6 +12,20 @@ import { cylX, instanced, lathe, mesh, rbox, tube, type V3 } from './model/geom'
 import { surfaces } from './model/textures';
 import { buildProceduralEngine } from './procedural-engine';
 import { RiggedEngineVisual } from './rig';
+import { GLB_NODE_NAMES } from './engine-visual';
+import { Smoke, type SmokeInput } from './smoke';
+
+/** per-frame state besides crank angle (one object, reused by the caller) */
+export interface SceneState {
+  turboRpm: number;
+  vtgOpen: number;
+  smoke: SmokeInput;
+  damageLoad: ArrayLike<number>;
+  damageStage: ArrayLike<number>;
+}
+
+/** joint downpipe → extraction hose: what the extraction does not catch escapes here */
+const EXHAUST_OUT = new THREE.Vector3(0.27, -0.36, 0.37);
 
 const VIEWS: { pos: [number, number, number]; target: [number, number, number] }[] = [
   { pos: [1.25, 0.8, 1.6], target: [-0.3, 0.02, 0.0] },
@@ -56,6 +70,8 @@ export class DynoScene {
   private readonly tweenFrom = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private readonly tweenTo = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private shadowsDirty = true;
+  private readonly smoke: Smoke;
+  private time = 0;
 
   constructor(def: EngineDefinition) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -118,6 +134,9 @@ export class DynoScene {
     mergeStatic(this.scene, (o) => o === this.shaft);
     this.engine = new RiggedEngineVisual(buildProceduralEngine(def), def);
     this.scene.add(this.engine.object);
+    this.smoke = new Smoke(EXHAUST_OUT, new THREE.Vector3(-0.3, 0.35, -0.18));
+    this.placeBreather();
+    this.scene.add(this.smoke.object);
 
     // post: render → GTAO (half resolution) → tone mapping / sRGB
     this.composer = new EffectComposer(renderer);
@@ -139,7 +158,20 @@ export class DynoScene {
     this.engine.dispose();
     this.engine = v;
     this.scene.add(v.object);
+    this.placeBreather();
     this.shadowsDirty = true;
+  }
+
+  private placeBreather(): void {
+    const b = this.engine.object.getObjectByName(GLB_NODE_NAMES.smokeBreather);
+    if (!b) return;
+    this.engine.object.updateMatrixWorld(true);
+    b.getWorldPosition(this.smoke.breather.p);
+  }
+
+  /** test hook: number of live smoke particles */
+  get smokeParticles(): number {
+    return this.smoke.particles;
   }
 
   get visual(): EngineVisual {
@@ -327,11 +359,13 @@ export class DynoScene {
     // shift the projection centre into the free area right of the panels
     this.camera.setViewOffset(this.width, this.height, -this.leftInset / 2, 0, this.width, this.height);
     this.camera.updateProjectionMatrix();
+    this.smoke.setScale(this.height * this.renderer.getPixelRatio(), this.camera.projectionMatrix.elements[5]);
   }
 
   private lastXray: boolean | null = null;
 
-  render(crankDeg: number, xray: boolean, dt: number, turboRpm = 0, vtgOpen = 0.6): void {
+  render(crankDeg: number, xray: boolean, dt: number, st: SceneState): void {
+    this.time += dt;
     if (this.viewTween < 1) {
       this.viewTween = Math.min(1, this.viewTween + dt / 0.6);
       const t = this.viewTween * this.viewTween * (3 - 2 * this.viewTween);
@@ -341,7 +375,9 @@ export class DynoScene {
     this.controls.update();
     this.engine.setXray(xray);
     this.engine.setCrankAngle(crankDeg);
-    this.engine.setTurbo?.(turboRpm, vtgOpen, dt);
+    this.engine.setTurbo?.(st.turboRpm, st.vtgOpen, dt);
+    this.engine.setDamage?.(st.damageLoad, st.damageStage, this.time);
+    this.smoke.update(dt, st.smoke);
     this.shaft.rotation.x = (crankDeg * Math.PI) / 180;
     // shadows come from the static shell (moving internals sit inside it): bake them once,
     // refresh only when the model or the X-ray state changes – saves a full shadow pass per frame
@@ -356,6 +392,10 @@ export class DynoScene {
     this.gtao.enabled = !xray;
     this.renderer.info.reset();
     this.composer.render(dt);
+  }
+
+  dispose(): void {
+    this.smoke.dispose();
   }
 
   /** test hook: visible mesh counts per top-level group */

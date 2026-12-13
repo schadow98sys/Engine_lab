@@ -1,3 +1,6 @@
+import type { LogBlock } from '../sim/log-recorder';
+import type { DynoRun } from '../sim/pull-recorder';
+import type { DamageEvent } from '../sim/damage';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
@@ -19,7 +22,11 @@ export type MainToWorker =
   | { type: 'learn'; on: boolean }
   | { type: 'learnReset' }
   | { type: 'learnGet' }
-  | { type: 'soiSearch' };
+  | { type: 'soiSearch' }
+  | { type: 'ambient'; pMbar: number; tC: number }
+  | { type: 'damageEnabled'; on: boolean }
+  | { type: 'repair' }
+  | { type: 'damageRestore'; load: number[]; stage: number[]; failureText: string };
 
 export interface SimPerf {
   /** current physics rate in Hz */
@@ -34,7 +41,10 @@ export interface SimPerf {
 export type WorkerToMain =
   | { type: 'snapshot'; snap: SimSnapshot; perf: SimPerf }
   | { type: 'learnData'; tableId: string; sum: number[]; weight: number[] }
-  | { type: 'soiResult'; result: SoiSearchResult; error?: string };
+  | { type: 'soiResult'; result: SoiSearchResult; error?: string }
+  | { type: 'log'; block: LogBlock }
+  | { type: 'damage'; ev: DamageEvent; logT: number }
+  | { type: 'pullRun'; run: Omit<DynoRun, 'id' | 'name' | 'engineId' | 'mapName' | 'createdAt' | 'pinned'> };
 
 /** Allowed physics rates, highest first. */
 export const SIM_RATES = [20000, 15000, 10000, 7500] as const;
@@ -62,7 +72,15 @@ export const AF = {
   COMB_RATE: 15, // + cylinder index (4)
   PEVO: 19, // + cylinder index (4)
   MISFIRE: 23, // + cylinder index (4)
-  SIZE: 27,
+  /** damage sounds (phase 3) */
+  KNOCK: 27,
+  KNOCK_CYL: 28,
+  TURBO_GRIND: 29,
+  HISS: 30,
+  HISS_CYL: 31,
+  /** counter: increments on every fatal failure (clank) */
+  FAIL: 32,
+  SIZE: 33,
 } as const;
 
 /** Messages from main thread to the worklet (sound profile changes, analysis). */

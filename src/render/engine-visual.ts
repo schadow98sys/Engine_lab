@@ -14,6 +14,11 @@ export interface EngineVisual {
   setTurbo?(turboRpm: number, vtgOpen: number, dt: number): void;
   /** X-ray: outer parts translucent, moving internals visible */
   setXray(on: boolean): void;
+  /**
+   * Damage marking (Phase 3). load/stage are in the order of damageParts(def):
+   * pistons, rods, bearing, turbo, gasket. t = time in s (for pulsing).
+   */
+  setDamage?(load: ArrayLike<number>, stage: ArrayLike<number>, t: number): void;
   /** world-space point where the dyno shaft attaches (flywheel centre) */
   readonly flywheelX: number;
   dispose(): void;
@@ -37,4 +42,8 @@ export const GLB_NODE_NAMES = {
   /** optional: compressor wheel (rotates about X) and VTG actuator rod (moves along X) */
   turboWheel: 'turbo_wheel',
   vtgRod: 'vtg_rod',
+  /** optional: cylinder head gasket (marked when damaged) */
+  gasket: 'gasket',
+  /** optional: empty node where crankcase blow-by smoke leaves the breather */
+  smokeBreather: 'smoke_breather',
 } as const;

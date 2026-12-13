@@ -6,6 +6,7 @@ import { analyzeRunUp, type RunUpAnalysis } from '../../audio/analysis/runup';
 import { PROFILE_KEYS, type ProfileKey } from '../../audio/dsp/engine-synth';
 import { renderOffline, type ScenarioEvent } from '../../audio/offline';
 import type { SoundProfile } from '../../data/engines/types';
+import { NORM_LABEL, type CorrectionNorm } from '../../sim/correction';
 import { EngineSim } from '../../sim/engine-sim';
 import { h, setText } from '../dom';
 
@@ -37,6 +38,9 @@ export class SettingsScreen {
   private readonly analysisOut: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private fps = 0;
+  private readonly normBtns = new Map<CorrectionNorm, HTMLButtonElement>();
+  private damageBtn!: HTMLButtonElement;
+  private syncAmbient: () => void = () => undefined;
   private frames = 0;
   private fpsT = 0;
 
@@ -133,9 +137,50 @@ export class SettingsScreen {
       ),
     );
 
-    this.root = h('section.screen.settings', { 'data-screen': 'settings' }, sound, debug, analysis, sim);
+    // --- test cell: ambient, correction norm, damage switch ---
+    const tc = app.testCell;
+    const pIn = h('input', { type: 'range', min: 900, max: 1050, step: 1, value: tc.pMbar, 'aria-label': 'Luftdruck' }) as HTMLInputElement;
+    const pOut = h('output', { text: `${tc.pMbar} mbar` }) as HTMLOutputElement;
+    const tIn = h('input', { type: 'range', min: -10, max: 40, step: 1, value: tc.tC, 'aria-label': 'Lufttemperatur' }) as HTMLInputElement;
+    const tOut = h('output', { text: `${tc.tC} °C` }) as HTMLOutputElement;
+    pIn.addEventListener('input', () => { pOut.value = `${pIn.value} mbar`; app.setTestCell({ pMbar: Number(pIn.value) }); });
+    tIn.addEventListener('input', () => { tOut.value = `${tIn.value} °C`; app.setTestCell({ tC: Number(tIn.value) }); });
+    const normSeg = h('div.seg.norm-seg');
+    for (const n of ['none', 'din', 'ewg', 'sae'] as const) {
+      const b = h('button', { text: NORM_LABEL[n], onclick: () => app.setTestCell({ norm: n }) });
+      this.normBtns.set(n, b);
+      normSeg.append(b);
+    }
+    this.damageBtn = h('button.btn.dmg-switch', { onclick: () => app.setTestCell({ damage: !app.testCell.damage }) });
+    const cell = h('section.panel', { 'data-section': 'testcell' },
+      h('h2', { text: 'Prüfstand & Umgebung' }),
+      h('div.sliders', {},
+        h('label.sl', {}, h('span', { text: 'Luftdruck' }), pIn, pOut),
+        h('label.sl', {}, h('span', { text: 'Lufttemperatur' }), tIn, tOut)),
+      h('p', { text: 'Wirkt echt auf die Physik: dünnere oder wärmere Luft = weniger Sauerstoff, der Lader muss mehr arbeiten, der Rauchbegrenzer nimmt Menge weg. Das Dyno-Sheet rechnet mit der gewählten Norm auf Normbedingungen zurück.' }),
+      h('div.row', {}, h('span.note', { text: 'Korrektur Dyno-Sheet:' }), normSeg),
+      h('div.row', {}, h('span.note', { text: 'Schäden:' }), this.damageBtn,
+        h('span.note', { text: 'Aus = Belastung und Warnungen laufen weiter, aber nichts geht kaputt.' })),
+    );
+    this.syncAmbient = () => {
+      const t = app.testCell;
+      if (document.activeElement !== pIn) { pIn.value = String(t.pMbar); pOut.value = `${t.pMbar} mbar`; }
+      if (document.activeElement !== tIn) { tIn.value = String(t.tC); tOut.value = `${t.tC} °C`; }
+    };
+    this.syncTestCell();
+    app.onChange(() => this.syncTestCell());
+
+    this.root = h('section.screen.settings', { 'data-screen': 'settings' }, sound, debug, analysis, cell, sim);
     this.applyProfile(app.audio.getProfile(), false);
     void this.restoreProfile();
+  }
+
+  private syncTestCell(): void {
+    const t = this.app.testCell;
+    this.syncAmbient();
+    for (const [n, b] of this.normBtns) b.classList.toggle('on', n === t.norm);
+    setText(this.damageBtn, t.damage ? 'an' : 'aus (Sandbox)');
+    this.damageBtn.classList.toggle('on', t.damage);
   }
 
   private toggleMute(): void {

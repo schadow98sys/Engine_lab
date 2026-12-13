@@ -18,6 +18,11 @@ export class Dyno {
   readonly pullRate = 300; // rpm/s
   /** set true for one snapshot when a pull finishes */
   pullFinished = false;
+  /** stabilisation at the start speed before the ramp (like a real dyno operator) */
+  readonly pullSettle = 1.5;
+  private settle = 0;
+  /** true while the ramp is running (measurement phase) */
+  pullRamping = false;
   private i = 0;
 
   setMode(mode: DynoMode, rpm: number, pullEnd: number): void {
@@ -27,7 +32,9 @@ export class Dyno {
     if (mode === 'pull') {
       this.pullEnd = pullEnd;
       this.pullRpm = Math.max(this.pullStart, Math.min(rpm, pullEnd - 500));
+      this.settle = 0;
     }
+    this.pullRamping = false;
   }
 
   step(dt: number, rpm: number, running: boolean): void {
@@ -38,18 +45,26 @@ export class Dyno {
       this.i = 0;
       if (this.mode === 'pull' && !running) {
         this.pullActive = false;
+        this.pullRamping = false;
         this.mode = 'free';
       }
       return;
     }
     let target = this.targetRpm;
     if (this.mode === 'pull') {
-      // hold at the start speed until the engine arrives there, then ramp
-      if (rpm >= this.pullRpm - 150) this.pullRpm += this.pullRate * dt;
+      // hold at the start speed until the engine is there and settled (boost built), then ramp
+      if (rpm >= this.pullRpm - 150) {
+        if (this.settle < this.pullSettle) this.settle += dt;
+        else {
+          this.pullRpm += this.pullRate * dt;
+          this.pullRamping = true;
+        }
+      }
       target = this.pullRpm;
       if (this.pullRpm >= this.pullEnd) {
         this.pullActive = false;
         this.pullFinished = true;
+        this.pullRamping = false;
         this.mode = 'free';
       }
     }

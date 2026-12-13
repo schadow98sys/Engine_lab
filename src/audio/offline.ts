@@ -55,6 +55,7 @@ export function renderOffline(
       simT += dtSim;
       if (simT >= nextFrame) {
         nextFrame += 0.004;
+        sim.tools(0.004);
         snap = sim.snapshot(snap);
         fillFrame(frame, sim, snap);
         synth.setFrame(frame);

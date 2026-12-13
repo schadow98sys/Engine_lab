@@ -91,7 +91,7 @@ export class TuneScreen {
     const helpBtn = h('button.t-q', { text: '?', title: 'Was macht diese Tabelle?', onclick: () => this.helpEl.classList.toggle('open') });
     this.helpEl.addEventListener('click', () => this.helpEl.classList.remove('open'));
     this.btn.add = h('button.pill-btn', { text: '+Auswahl', title: 'Weitere Zellen zur Auswahl hinzufügen (Desktop: Shift/Ctrl)', onclick: () => this.toggleAdditive() });
-    this.btn.log = h('button.pill-btn', { text: 'Log', disabled: true, title: 'Logs kommen in Phase 3' });
+    this.btn.log = h('button.pill-btn', { text: 'Log', title: 'Data log öffnen (live)', onclick: () => app.openLogs() });
     this.btn.follow = h('button.pill-btn', { text: 'Follow', title: 'Auswahl folgt der Zelle, in der der Motor gerade läuft', onclick: () => this.toggleFollow() });
     this.btn.learn = h('button.pill-btn', { text: 'Learn map', onclick: () => this.toggleLearn() });
     this.btn.grid = h('button', { text: 'Grid', onclick: () => this.setMode('grid') });
@@ -138,6 +138,7 @@ export class TuneScreen {
     this.root = h('section.screen.tune', {}, this.listEl, right, this.keypad.root);
 
     app.onLearnData = (d) => this.onLearnData(d);
+    app.tuneJump = (id, axes) => this.openAt(id, axes);
     app.onSoiResult = (r) => this.onSoiResult(r);
     maps.onChange(() => this.onMapsChanged());
     app.onChange(() => this.syncButtons());
@@ -296,6 +297,17 @@ export class TuneScreen {
   private redo(): void {
     const id = this.app.maps.redo();
     if (id && id !== this.spec.id) this.selectTable(id);
+  }
+
+  /** jump from the data log: open a table and select the cell that was active at that moment */
+  openAt(tableId: string, axes: Record<AxisKind, number>): void {
+    if (!this.app.def.ecu.tables[tableId]) return;
+    this.selectTable(tableId);
+    if (this.follow) this.toggleFollow();
+    const t = this.app.def.ecu.tables[tableId];
+    const c = Math.round(axisPos(t.x, axes[this.spec.xAxis]));
+    const r = t.y && this.spec.yAxis ? Math.round(axisPos(t.y, axes[this.spec.yAxis])) : 0;
+    this.grid.selectIndex(r * t.x.length + c);
   }
 
   // ---------------------------------------------------------------- tools

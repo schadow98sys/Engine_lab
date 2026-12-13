@@ -1,7 +1,8 @@
 import type { AppController } from '../../app/controller';
-import { DynoScene } from '../../render/dyno-scene';
+import { DynoScene, type SceneState } from '../../render/dyno-scene';
 import type { SimSnapshot } from '../../sim/engine-sim';
 import { Gauge } from '../components/gauge';
+import { DynoSheet } from '../dyno-sheet';
 import { h, setText, toggleClass } from '../dom';
 
 interface Tile {
@@ -10,6 +11,7 @@ interface Tile {
 }
 
 const LEFT_COL = 209 + 6;
+const HINT = '<b>KEY</b> drücken, dann <b>START</b>.<br>Sound startet mit dem ersten Tipp.';
 
 /** DYNO screen: gauges, wideband, tiles on the left, 3D dyno cell behind. */
 export class DynoScreen {
@@ -25,7 +27,18 @@ export class DynoScreen {
   private readonly wbTarget: HTMLElement;
   private readonly tiles: Record<string, Tile> = {};
   private readonly hint: HTMLElement;
+  readonly sheet: DynoSheet;
   private visAngle = 0;
+  /** set by main: tap on the condition tile */
+  onCondition: (() => void) | null = null;
+  private seizedShown = false;
+  private readonly sceneState: SceneState = {
+    turboRpm: 0,
+    vtgOpen: 0.6,
+    smoke: { running: false, smokeK: 0, oilSmoke: 0, waterSmoke: 0, flow: 0 },
+    damageLoad: [],
+    damageStage: [],
+  };
   private lastFrame = 0;
   private viewApplied = 0;
 
@@ -66,12 +79,18 @@ export class DynoScreen {
     mk('iat', 'IAT', '°C', 'Ladelufttemperatur nach Ladeluftkühler');
     mk('coolant', 'Coolant', '°C', 'Kühlmitteltemperatur');
     mk('oil', 'Oil press', 'bar', 'Öldruck');
+    mk('smoke', 'Smoke', 'm⁻¹', 'Abgastrübung (k-Wert), ab ca. 1,5 m⁻¹ sichtbar schwarz');
+    mk('cond', 'Zustand', '%', 'Höchste Bauteil-Belastung. Antippen: alle Bauteile + Reparieren');
+    this.tiles.cond.root.classList.add('tap');
+    this.tiles.cond.root.addEventListener('click', () => this.onCondition?.());
 
     this.sceneHost = h('div.dyno-3d');
-    this.hint = h('div.panel.dyno-hint', { html: '<b>KEY</b> drücken, dann <b>START</b>.<br>Sound startet mit dem ersten Tipp.' });
+    this.hint = h('div.panel.dyno-hint', { html: HINT });
+    this.sheet = new DynoSheet(app);
     this.root = h('section.screen', { 'data-screen': 'dyno' },
       this.sceneHost,
       h('div.dyno-left', {}, gauges, wideband, tileGrid),
+      this.sheet.root,
       this.hint,
     );
   }
@@ -108,9 +127,15 @@ export class DynoScreen {
     return this.ensureScene().stats();
   }
 
+  /** test hook */
+  smokeParticles(): number {
+    return this.scene?.smokeParticles ?? 0;
+  }
+
   update(s: SimSnapshot, now: number, active: boolean): void {
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = now;
+    this.sheet.update(s, now, active);
     // values
     this.tacho.set(s.rpm / 1000);
     this.boost.set(s.boostBar);
@@ -135,8 +160,31 @@ export class DynoScreen {
     toggleClass(T.egt.root, 'crit', s.egtC > 820);
     toggleClass(T.coolant.root, 'warn', s.coolantC > 105);
     toggleClass(T.oil.root, 'crit', s.runState === 'run' && s.oilPressureBar < 0.6);
-    toggleClass(this.hint, 'hidden', s.keyOn);
-    this.hint.style.display = s.keyOn ? 'none' : '';
+    setText(T.smoke.val, s.smokeK.toFixed(2));
+    toggleClass(T.smoke.root, 'warn', s.smokeK >= 1.5 && s.smokeK < 3);
+    toggleClass(T.smoke.root, 'crit', s.smokeK >= 3);
+    let worst = 0;
+    for (let i = 0; i < s.damageStage.length; i++) worst = Math.max(worst, s.damageStage[i]);
+    setText(T.cond.val, worst >= 2 ? 'KAPUTT' : worst >= 1 ? 'DEFEKT' : s.damageMaxPct.toFixed(0));
+    toggleClass(T.cond.root, 'word', worst >= 1);
+    toggleClass(T.cond.root, 'warn', worst === 0 && s.damageMaxPct >= 50);
+    toggleClass(T.cond.root, 'crit', worst >= 1);
+    // engine seized: the start hint turns into the failure note
+    if (s.seized !== this.seizedShown) {
+      this.seizedShown = s.seized;
+      if (s.seized) {
+        this.hint.replaceChildren(
+          h('b', { text: 'Motorschaden' }), h('br'),
+          document.createTextNode(this.app.failureText || 'Motor blockiert'), h('br'),
+          h('button.pill-btn.dmg-repair', { text: 'Reparieren', onclick: () => this.app.repair() }),
+        );
+      } else {
+        this.hint.innerHTML = HINT;
+      }
+    }
+    const showHint = s.seized || !s.keyOn;
+    toggleClass(this.hint, 'seized', s.seized);
+    this.hint.style.display = showHint ? '' : 'none';
 
     // crank angle for the 3D model: integrate locally, phase-lock softly to the sim
     this.visAngle += s.rpmInstant * 6 * dt;
@@ -151,7 +199,17 @@ export class DynoScreen {
         this.viewApplied = this.app.viewIndex;
         sc.setView(this.app.viewIndex);
       }
-      sc.render(this.visAngle, this.app.xray, dt, s.turboRpm, s.vtgPos);
+      const st = this.sceneState;
+      st.turboRpm = s.turboRpm;
+      st.vtgOpen = s.vtgPos;
+      st.smoke.running = s.runState === 'run' || s.rpm > 200;
+      st.smoke.smokeK = s.smokeK;
+      st.smoke.oilSmoke = s.oilSmoke;
+      st.smoke.waterSmoke = s.waterSmoke;
+      st.smoke.flow = Math.min(1, (s.rpm / 4500) * (0.3 + 0.7 * Math.min(1, s.mgActual / 45)));
+      st.damageLoad = s.damageLoad;
+      st.damageStage = s.damageStage;
+      sc.render(this.visAngle, this.app.xray, dt, st);
     }
   }
 }

@@ -53,9 +53,11 @@ test('dyno: start, idle, hold WOT, x-ray, settings – no console errors', async
 
 test('disabled screens are not clickable and say which phase they come in', async ({ page }) => {
   await page.goto('/');
-  const logs = page.locator('.nav-item[data-screen="logs"]');
-  await expect(logs).toBeDisabled();
-  await expect(logs).toHaveAttribute('title', /Phase 3/);
+  const garage = page.locator('.nav-item[data-screen="garage"]');
+  await expect(garage).toBeDisabled();
+  await expect(garage).toHaveAttribute('title', /Phase 4/);
+  // logs exist since phase 3
+  await expect(page.locator('.nav-item[data-screen="logs"]')).toBeEnabled();
 });
 
 test('GLB path: procedural model exported as GLB loads and animates through the same rig', async ({ page }) => {
