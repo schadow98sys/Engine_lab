@@ -1,0 +1,142 @@
+import type { AppController } from '../../app/controller';
+import { DynoScene } from '../../render/dyno-scene';
+import type { SimSnapshot } from '../../sim/engine-sim';
+import { Gauge } from '../components/gauge';
+import { h, setText, toggleClass } from '../dom';
+
+interface Tile {
+  root: HTMLElement;
+  val: HTMLElement;
+}
+
+const LEFT_COL = 209 + 6;
+
+/** DYNO screen: gauges, wideband, tiles on the left, 3D dyno cell behind. */
+export class DynoScreen {
+  readonly root: HTMLElement;
+  private readonly app: AppController;
+  private scene: DynoScene | null = null;
+  private readonly sceneHost: HTMLElement;
+  private readonly tacho: Gauge;
+  private readonly boost: Gauge;
+  private readonly wbVal: HTMLElement;
+  private readonly wbSub: HTMLElement;
+  private readonly wbPtr: HTMLElement;
+  private readonly wbTarget: HTMLElement;
+  private readonly tiles: Record<string, Tile> = {};
+  private readonly hint: HTMLElement;
+  private visAngle = 0;
+  private lastFrame = 0;
+  private viewApplied = 0;
+
+  constructor(app: AppController) {
+    this.app = app;
+    this.tacho = new Gauge({
+      size: 104, min: 0, max: 5, major: 1, minor: 0.5, label: (v) => String(v), title: 'RPM x1000',
+      format: (v) => String(Math.round(v * 1000)), amberFrom: 4.35, redFrom: 4.8, valueFontSize: 14,
+    });
+    this.boost = new Gauge({
+      size: 80, min: -1, max: 2.5, major: 1, minor: 0.5, label: (v) => String(v), title: 'BOOST bar',
+      format: (v) => v.toFixed(2), valueFontSize: 11,
+    });
+    const gauges = h('div.panel.gauges', {}, h('div.gauge', {}, this.tacho.root), h('div.gauge', {}, this.boost.root));
+
+    this.wbVal = h('span.val.wb-val', { text: '—' });
+    this.wbSub = h('span.wb-sub', { text: '' });
+    this.wbPtr = h('div.wb-ptr');
+    this.wbTarget = h('div.wb-target', { title: 'Rauchgrenze (λ min des Rauchbegrenzers)' });
+    const wideband = h('div.panel.wideband', {},
+      h('div.label', { text: 'Wideband λ' }),
+      h('div.wb-row', {}, this.wbVal, this.wbSub),
+      h('div.wb-bar', {}, h('span.l', { text: 'RICH' }), h('span.r', { text: 'LEAN' }), this.wbTarget, this.wbPtr),
+    );
+
+    const tileGrid = h('div.tiles');
+    const mk = (key: string, label: string, unit: string, title: string) => {
+      const val = h('span.val', { text: '—' });
+      const root = h('div.panel.tile', { title }, h('div.label', { text: label }), h('div', {}, val, h('span.unit', { text: unit })));
+      this.tiles[key] = { root, val };
+      tileGrid.append(root);
+    };
+    mk('power', 'Power', 'PS', 'Leistung (zyklusgemittelt)');
+    mk('torque', 'Torque', 'Nm', 'Drehmoment an der Kurbelwelle (zyklusgemittelt)');
+    mk('timing', 'Timing', '° v.OT', 'Spritzbeginn der Haupteinspritzung');
+    mk('qty', 'Inj qty', 'mg/H', 'Einspritzmenge pro Hub');
+    mk('egt', 'EGT', '°C', 'Abgastemperatur vor Turbine');
+    mk('iat', 'IAT', '°C', 'Ladelufttemperatur nach Ladeluftkühler');
+    mk('coolant', 'Coolant', '°C', 'Kühlmitteltemperatur');
+    mk('oil', 'Oil press', 'bar', 'Öldruck');
+
+    this.sceneHost = h('div.dyno-3d');
+    this.hint = h('div.panel.dyno-hint', { html: '<b>KEY</b> drücken, dann <b>START</b>.<br>Sound startet mit dem ersten Tipp.' });
+    this.root = h('section.screen', { 'data-screen': 'dyno' },
+      this.sceneHost,
+      h('div.dyno-left', {}, gauges, wideband, tileGrid),
+      this.hint,
+    );
+  }
+
+  /** create WebGL lazily (only once the screen is shown) */
+  private ensureScene(): DynoScene {
+    if (!this.scene) {
+      this.scene = new DynoScene(this.app.def);
+      this.sceneHost.append(this.scene.canvas);
+      new ResizeObserver(() => this.resize()).observe(this.sceneHost);
+      this.resize();
+    }
+    return this.scene;
+  }
+
+  private resize(): void {
+    if (!this.scene) return;
+    const r = this.sceneHost.getBoundingClientRect();
+    this.scene.resize(r.width, r.height, LEFT_COL);
+  }
+
+  update(s: SimSnapshot, now: number, active: boolean): void {
+    const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
+    this.lastFrame = now;
+    // values
+    this.tacho.set(s.rpm / 1000);
+    this.boost.set(s.boostBar);
+    const lam = s.lambda;
+    const lean = lam > 50 || s.mg <= 0.01;
+    setText(this.wbVal, lean ? (s.runState === 'run' ? 'Schub' : '—') : lam > 9.9 ? '>9.9' : lam.toFixed(2));
+    setText(this.wbSub, `Rauchgrenze ${s.lambdaMin.toFixed(2)}`);
+    // bar range λ 1.0 … 3.0
+    const pos = (l: number) => Math.min(100, Math.max(0, ((l - 1) / 2) * 100));
+    this.wbPtr.style.left = `${lean ? 100 : pos(lam)}%`;
+    this.wbTarget.style.left = `${pos(s.lambdaMin)}%`;
+    const T = this.tiles;
+    setText(T.power.val, s.powerPs.toFixed(0));
+    setText(T.torque.val, Math.max(0, s.torqueNm).toFixed(0));
+    setText(T.timing.val, s.mg > 0.01 ? s.soiBtdc.toFixed(1) : '—');
+    setText(T.qty.val, s.mg.toFixed(1));
+    setText(T.egt.val, s.egtC.toFixed(0));
+    setText(T.iat.val, s.iatC.toFixed(0));
+    setText(T.coolant.val, s.coolantC.toFixed(0));
+    setText(T.oil.val, s.oilPressureBar.toFixed(1));
+    toggleClass(T.egt.root, 'warn', s.egtC > 750 && s.egtC <= 820);
+    toggleClass(T.egt.root, 'crit', s.egtC > 820);
+    toggleClass(T.coolant.root, 'warn', s.coolantC > 105);
+    toggleClass(T.oil.root, 'crit', s.runState === 'run' && s.oilPressureBar < 0.6);
+    toggleClass(this.hint, 'hidden', s.keyOn);
+    this.hint.style.display = s.keyOn ? 'none' : '';
+
+    // crank angle for the 3D model: integrate locally, phase-lock softly to the sim
+    this.visAngle += s.rpmInstant * 6 * dt;
+    let err = s.crankDeg - this.visAngle;
+    err = ((err % 720) + 1080) % 720 - 360;
+    this.visAngle += err * 0.05;
+    this.visAngle = ((this.visAngle % 720) + 720) % 720;
+
+    if (active) {
+      const sc = this.ensureScene();
+      if (this.viewApplied !== this.app.viewIndex) {
+        this.viewApplied = this.app.viewIndex;
+        sc.setView(this.app.viewIndex);
+      }
+      sc.render(this.visAngle, this.app.xray, dt);
+    }
+  }
+}

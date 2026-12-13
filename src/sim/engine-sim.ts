@@ -115,7 +115,7 @@ export class EngineSim {
     const n = def.cylinders;
     const spacing = 720 / n;
     // fixed injector tolerances, ±1.5 %, deterministic per engine
-    const trims = [1.006, 0.992, 1.012, 0.99, 1.0, 1.0, 1.0, 1.0];
+    const trims = [1.02, 0.985, 1.015, 0.98, 1.0, 1.0, 1.0, 1.0];
     this.cylinders = [];
     for (let c = 1; c <= n; c++) {
       const order = def.firingOrder.indexOf(c);

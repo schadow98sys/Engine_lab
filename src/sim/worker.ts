@@ -1,0 +1,129 @@
+/// <reference lib="webworker" />
+import { fillFrame } from '../app/frame';
+import { AF, SIM_RATES, type MainToWorker, type SimPerf, type WorkerToMain } from '../app/protocol';
+import { VW_19_TDI_PD } from '../data/engines/vw-19-tdi-pd';
+import { EngineSim, type SimSnapshot } from './engine-sim';
+
+declare const self: DedicatedWorkerGlobalScope;
+
+const sim = new EngineSim(VW_19_TDI_PD);
+let audioPort: MessagePort | null = null;
+const audioFrame = new Float32Array(AF.SIZE);
+let snap: SimSnapshot = sim.snapshot();
+
+// --- adaptive rate ---
+let rateIndex = 0;
+let autoRate = true;
+let downgrades = 0;
+let busyAcc = 0;
+let wallAcc = 0;
+let load = 0;
+let lowLoadTime = 0;
+let highLoadTime = 0;
+
+let last = performance.now();
+let simDebt = 0;
+let sinceSnapshot = 0;
+
+function rate(): number {
+  return SIM_RATES[rateIndex];
+}
+
+function adaptRate(dtWall: number): void {
+  if (!autoRate) return;
+  if (load > 0.6) {
+    highLoadTime += dtWall;
+    lowLoadTime = 0;
+  } else if (load < 0.25) {
+    lowLoadTime += dtWall;
+    highLoadTime = 0;
+  } else {
+    highLoadTime = 0;
+    lowLoadTime = 0;
+  }
+  if (highLoadTime > 1 && rateIndex < SIM_RATES.length - 1) {
+    rateIndex++;
+    downgrades++;
+    highLoadTime = 0;
+  } else if (lowLoadTime > 8 && rateIndex > 0) {
+    rateIndex--;
+    lowLoadTime = 0;
+  }
+}
+
+function tick(): void {
+  const now = performance.now();
+  let elapsed = (now - last) / 1000;
+  last = now;
+  // never try to catch up more than 100 ms (tab in background, debugger, …)
+  if (elapsed > 0.1) elapsed = 0.1;
+  simDebt += elapsed;
+  const dt = 1 / rate();
+  const t0 = performance.now();
+  while (simDebt >= dt) {
+    sim.step(dt);
+    simDebt -= dt;
+  }
+  const busy = (performance.now() - t0) / 1000;
+  busyAcc += busy;
+  wallAcc += elapsed;
+  if (wallAcc >= 0.5) {
+    load = busyAcc / wallAcc;
+    adaptRate(wallAcc);
+    busyAcc = 0;
+    wallAcc = 0;
+  }
+  snap = sim.snapshot(snap);
+  if (audioPort) {
+    fillFrame(audioFrame, sim, snap);
+    audioPort.postMessage(audioFrame);
+  }
+  sinceSnapshot += elapsed;
+  if (sinceSnapshot >= 1 / 60 || snap.pullFinished) {
+    sinceSnapshot = 0;
+    const perf: SimPerf = { rate: rate(), load, auto: autoRate, downgrades };
+    const msg: WorkerToMain = { type: 'snapshot', snap, perf };
+    self.postMessage(msg);
+  }
+}
+
+self.onmessage = (ev: MessageEvent<MainToWorker>) => {
+  const m = ev.data;
+  switch (m.type) {
+    case 'audioPort':
+      audioPort = m.port;
+      break;
+    case 'key':
+      sim.setKey(m.on);
+      break;
+    case 'start':
+      sim.start();
+      break;
+    case 'stop':
+      sim.stop();
+      break;
+    case 'pedal':
+      sim.setPedal(m.value);
+      break;
+    case 'dynoMode':
+      sim.setDynoMode(m.mode);
+      break;
+    case 'dynoTarget':
+      sim.setDynoTarget(m.rpm);
+      break;
+    case 'reset':
+      sim.reset(m.tempC);
+      break;
+    case 'rateMode':
+      if (m.mode === 'auto') {
+        autoRate = true;
+      } else {
+        autoRate = false;
+        const idx = SIM_RATES.indexOf(m.mode as (typeof SIM_RATES)[number]);
+        if (idx >= 0) rateIndex = idx;
+      }
+      break;
+  }
+};
+
+setInterval(tick, 4);

@@ -133,7 +133,7 @@ export const VW_19_TDI_PD: EngineDefinition = {
   },
 
   sound: {
-    master: 0.8,
+    master: 0.6,
     exhaust: 1,
     exhaustDepth: 0.6,
     exhaustResonance: 0.5,
