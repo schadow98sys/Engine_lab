@@ -64,6 +64,12 @@ function tick(): void {
     sim.step(dt);
     simDebt -= dt;
   }
+  sim.tools(elapsed);
+  if (sim.soiSearch.result) {
+    const msg: WorkerToMain = { type: 'soiResult', result: sim.soiSearch.result };
+    sim.soiSearch.result = null;
+    self.postMessage(msg);
+  }
   const busy = (performance.now() - t0) / 1000;
   busyAcc += busy;
   wallAcc += elapsed;
@@ -123,6 +129,31 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
         if (idx >= 0) rateIndex = idx;
       }
       break;
+    case 'maps':
+      for (const [id, values] of Object.entries(m.tables)) sim.ecu.maps.set(id, values);
+      break;
+    case 'mapPatch':
+      sim.ecu.maps.set(m.id, m.values);
+      break;
+    case 'learn':
+      sim.learner.on = m.on;
+      break;
+    case 'learnReset':
+      sim.learner.reset();
+      break;
+    case 'learnGet': {
+      const msg: WorkerToMain = { type: 'learnData', tableId: 'boost.vtg', sum: [...sim.learner.sum], weight: [...sim.learner.weight] };
+      self.postMessage(msg);
+      break;
+    }
+    case 'soiSearch': {
+      const err = sim.soiSearch.start(sim);
+      if (err) {
+        const msg: WorkerToMain = { type: 'soiResult', result: { ok: false, message: err, offset: 0, rpm: 0, mg: 0, points: [] }, error: err };
+        self.postMessage(msg);
+      }
+      break;
+    }
   }
 };
 

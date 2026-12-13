@@ -1,5 +1,6 @@
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
+import type { SoiSearchResult } from '../sim/tools';
 
 export type MainToWorker =
   | { type: 'audioPort'; port: MessagePort }
@@ -10,7 +11,15 @@ export type MainToWorker =
   | { type: 'dynoMode'; mode: DynoMode }
   | { type: 'dynoTarget'; rpm: number }
   | { type: 'reset'; tempC: number }
-  | { type: 'rateMode'; mode: 'auto' | number };
+  | { type: 'rateMode'; mode: 'auto' | number }
+  /** replace all maps (map switch) */
+  | { type: 'maps'; tables: Record<string, number[]> }
+  /** one edited table */
+  | { type: 'mapPatch'; id: string; values: number[] }
+  | { type: 'learn'; on: boolean }
+  | { type: 'learnReset' }
+  | { type: 'learnGet' }
+  | { type: 'soiSearch' };
 
 export interface SimPerf {
   /** current physics rate in Hz */
@@ -22,7 +31,10 @@ export interface SimPerf {
   downgrades: number;
 }
 
-export type WorkerToMain = { type: 'snapshot'; snap: SimSnapshot; perf: SimPerf };
+export type WorkerToMain =
+  | { type: 'snapshot'; snap: SimSnapshot; perf: SimPerf }
+  | { type: 'learnData'; tableId: string; sum: number[]; weight: number[] }
+  | { type: 'soiResult'; result: SoiSearchResult; error?: string };
 
 /** Allowed physics rates, highest first. */
 export const SIM_RATES = [20000, 15000, 10000, 7500] as const;

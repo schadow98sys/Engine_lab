@@ -1,4 +1,5 @@
-import type { Table1D, Table2D } from '../../sim/table';
+import type { TableData } from '../../sim/maps/types';
+import type { Table2D } from '../../sim/table';
 
 export type FuelType = 'diesel' | 'petrol';
 export type InjectionSystem = 'pumpe-duese' | 'common-rail-solenoid' | 'common-rail-piezo' | 'distributor-pump';
@@ -44,9 +45,8 @@ export interface EngineDefinition {
 
   rated: { powerKw: number; powerRpm: number; torqueNm: number; torqueRpm: number };
 
+  /** nominal warm idle (info only, the ECU uses the idle table) */
   idleRpm: number;
-  /** cold idle target at -10 °C (interpolated to idleRpm at 80 °C) */
-  idleRpmCold: number;
   /** full-load governor: fuel reduced linearly from start to end */
   governor: { startRpm: number; endRpm: number };
 
@@ -59,32 +59,22 @@ export interface EngineDefinition {
     pressureMax: number;
     /** hydraulic flow coefficient: mg per ms per sqrt(bar) */
     flowCoeff: number;
-    /** pilot injection quantity (mg) and separation (crank °) */
+    /** pilot injection quantity (mg); separation comes from the pilot table */
     pilotMg: number;
-    pilotSeparationDeg: number;
+    /** hard limit of the injector (mg/stroke), the PD element cannot deliver more */
+    maxMg: number;
     /** pilot is dropped above this rpm (PD: hydraulic pilot persists, but gets weaker) */
     pilotMaxRpm: number;
   };
 
+  /** volumetric efficiency over rpm (x) and intake manifold bar abs (y): physics, not ECU */
+  ve: Table2D;
+
   ecu: {
-    /** max fuel quantity (mg/stroke) over rpm: torque limiter */
-    torqueLimitMg: Table1D;
-    /** driver demand: mg/stroke over rpm (x) and pedal % (y) */
-    driverDemandMg: Table2D;
-    /** smoke limiter: minimum lambda over rpm */
-    smokeLambdaMin: Table1D;
-    /** start of injection, ° before TDC, over rpm (x) and mg (y) */
-    soiDeg: Table2D;
+    /** all editable maps by table id (see src/sim/maps/diesel-tables.ts) */
+    tables: Record<string, TableData>;
     /** additional SOI advance when cold, ° per K below 80 °C */
     soiColdAdvancePerK: number;
-    /** boost target, bar absolute, over rpm (x) and mg (y) */
-    boostTargetBar: Table2D;
-    /** volumetric efficiency over rpm (x) and intake manifold bar abs (y) */
-    ve: Table2D;
-    /** glow time (s) over coolant °C */
-    glowTimeS: Table1D;
-    /** fuel quantity while cranking, mg */
-    crankingMg: number;
   };
 
   turbo: {

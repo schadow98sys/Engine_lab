@@ -202,7 +202,7 @@ Zellen mit zu wenig Messdaten bleiben unverändert (im Grid sieht man die Abdeck
 **Warnleuchten für Diesel** (bisher BOOST/HOT/LIMIT aktiv):
 | Lampe | Diesel-Bedeutung (Phase 2) |
 |---|---|
-| KNOCK | „Nageln zu hart“: Spitzendruck > 175 bar oder Druckanstieg > 10 bar/°KW |
+| KNOCK | „Nageln zu hart“: Spitzendruck > 185 bar oder Druckanstieg > 12 bar/°KW |
 | LEAN | bleibt beim Diesel deaktiviert (gestrichelt) – ein Diesel ist immer mager |
 | FUEL | Rauch: λ < 1,05, oder PD-Element am Anschlag |
 | BOOST | Überladen (wie bisher) oder Ladedruck-Begrenzung greift |

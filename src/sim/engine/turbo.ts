@@ -24,6 +24,10 @@ export class TurboSystem {
   compressorPower = 0;
   massFlowAir = 0;
   boostTargetPa = P_AMB;
+  /** PI part of the VTG position (what the controller adds to the pre-control) */
+  get vtgTrim(): number {
+    return this.vtgI;
+  }
 
   constructor(def: EngineDefinition) {
     this.def = def.turbo;
@@ -45,8 +49,9 @@ export class TurboSystem {
    * @param mFuel fuel mass flow kg/s
    * @param tExhIn gas temperature leaving the cylinders (K)
    * @param boostTargetBarAbs ECU boost target
+   * @param vtgPilot ECU pre-control position (0 closed … 1 open) from the VTG map
    */
-  step(dt: number, mAir: number, mFuel: number, tExhIn: number, boostTargetBarAbs: number, tAmbient: number, engineRpm: number): void {
+  step(dt: number, mAir: number, mFuel: number, tExhIn: number, boostTargetBarAbs: number, tAmbient: number, vtgPilot: number): void {
     const d = this.def;
     this.massFlowAir = mAir;
     // --- compressor ---
@@ -88,10 +93,7 @@ export class TurboSystem {
     this.vtgI += d.vtgKi * errBar * dt;
     if (this.vtgI > 0.3) this.vtgI = 0.3;
     if (this.vtgI < -0.3) this.vtgI = -0.3;
-    const w = Math.min(1, Math.max(0, (boostTargetBarAbs - 1.05) / 0.5));
-    const ffLoad = Math.min(0.75, Math.max(0.1, 0.15 + (0.55 * (engineRpm - 1500)) / 2500));
-    const ff = 0.6 * (1 - w) + ffLoad * w;
-    let vtg = ff - (d.vtgKp * errBar + this.vtgI);
+    let vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
     const pemExcess = (this.pEm - 3.0e5) / 1e5;
     if (pemExcess > 0) vtg += pemExcess * 1.5;
     if (this.pIm > this.boostTargetPa + 0.25e5) vtg = 1;

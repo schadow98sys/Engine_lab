@@ -1,6 +1,7 @@
 import type { EngineDefinition } from '../../data/engines/types';
 import { AFR_STOICH_DIESEL, LHV_DIESEL, P_AMB, R_AIR } from '../constants';
 import { CombustionPlan, ignitionDelayMs } from './combustion';
+import { degPerMs as degPerMsOf, injPressure } from './injection';
 import type { CrankGeometry } from './geometry';
 
 /** Inputs a cylinder needs from the rest of the engine for one step. */
@@ -12,9 +13,14 @@ export interface CylinderContext {
   /** exhaust manifold pressure (Pa) */
   pEm: number;
   ve: number;
-  /** commanded fuel mg/stroke and SOI in ° BTDC, sampled at IVC */
+  /** delivered fuel mg/stroke, commanded quantity (for pressure), SOI in ° BTDC, sampled at IVC */
+  mg: number;
   mgCommand: number;
   soiBtdc: number;
+  /** pilot separation in °CA, 0 = no pilot */
+  pilotSepDeg: number;
+  /** EGR mass fraction 0..0.5 */
+  egr: number;
   wallTempK: number;
   /** below this compression temperature the fuel does not ignite */
   misfireTempK: number;
@@ -35,6 +41,7 @@ export interface CycleReport {
   /** gas temperature entering the exhaust manifold (K) */
   tExhK: number;
   injPressureBar: number;
+  egr: number;
 }
 
 const PSI_TDC_OFFSET = 720; // helper for wrap
@@ -73,6 +80,8 @@ export class Cylinder {
   private pMax = 0;
   private rateMax = 0;
   private injPressure = 0;
+  /** EGR fraction of the current cycle (slows the combustion down) */
+  private egr = 0;
   /** last finished cycle (valid if hasReport) */
   readonly report: CycleReport;
   hasReport = false;
@@ -89,7 +98,7 @@ export class Cylinder {
     this.exhaustStrokeEndPhi = 360;
     this.report = {
       cylinder: index, pEvoBar: 1, pMaxBar: 1, combustionRateMax: 0, mg: 0, lambda: 99,
-      misfire: false, tExhK: 300, injPressureBar: 0,
+      misfire: false, tExhK: 300, injPressureBar: 0, egr: 0,
     };
   }
 
@@ -143,11 +152,16 @@ export class Cylinder {
     const geo = this.geo;
     const def = this.def;
     const vd = geo.displacement;
-    this.mAir = (ctx.ve * ctx.pIm * vd) / (R_AIR * ctx.tIm);
+    // EGR: recirculated exhaust (after the cooler, ~120 °C) replaces part of the fresh air
+    const egr = ctx.egr;
+    this.egr = egr;
+    const tCharge = ctx.tIm * (1 - egr) + 400 * egr;
+    const mCharge = (ctx.ve * ctx.pIm * vd) / (R_AIR * tCharge);
+    this.mAir = mCharge * (1 - egr);
     const xr = Math.min(0.08, Math.max(0.02, 0.03 * (ctx.pEm / ctx.pIm)));
-    const mRes = this.mAir * xr;
-    this.m = this.mAir + mRes;
-    this.t = (this.mAir * ctx.tIm + mRes * 800) / this.m + 15;
+    const mRes = mCharge * xr;
+    this.m = mCharge + mRes;
+    this.t = (mCharge * tCharge + mRes * 800) / this.m + 15;
     const v = geo.volume(this.ivc);
     this.p = (this.m * R_AIR * this.t) / v;
     this.closed = true;
@@ -157,29 +171,31 @@ export class Cylinder {
 
     const plan = this.plan;
     plan.reset();
-    const mg = Math.max(0, ctx.mgCommand * this.trim * (1 + 0.012 * ctx.noise));
+    const mg = Math.max(0, ctx.mg * this.trim * (1 + 0.012 * ctx.noise));
     this.mFuel = mg * 1e-6;
     if (mg <= 0.05) return;
 
     const inj = def.injection;
     const lambda = this.mAir / (AFR_STOICH_DIESEL * this.mFuel);
-    const eta = lambda >= 1.4 ? 0.985 : Math.max(0.8, 0.985 - (1.4 - lambda) * 0.25);
-    const usePilot = inj.pilotMg > 0 && ctx.rpm < inj.pilotMaxRpm && mg > inj.pilotMg + 0.5;
+    // combustion efficiency drops when rich (smoke) – unburnt fuel leaves as soot
+    const eta = lambda >= 1.4 ? 0.985 : lambda >= 1.0 ? 0.985 - (1.4 - lambda) * 0.25 : Math.max(0.45, 0.885 - (1 - lambda) * 0.9);
+    const usePilot = inj.pilotMg > 0 && ctx.pilotSepDeg > 0.2 && ctx.rpm < inj.pilotMaxRpm && mg > inj.pilotMg + 0.5;
     const pilotMg = usePilot ? inj.pilotMg : 0;
     const mainMg = mg - pilotMg;
-    const pInj = Math.min(inj.pressureMax, inj.pressureBase + inj.pressurePerRpm * ctx.rpm + inj.pressurePerMg * mg);
+    const pInj = injPressure(inj, ctx.rpm, ctx.mgCommand > 0 ? ctx.mgCommand : mg);
     this.injPressure = pInj;
     const rate = inj.flowCoeff * Math.sqrt(pInj); // mg per ms
-    const degPerMs = Math.max(0.3, ctx.rpm * 0.006);
+    const degPerMs = degPerMsOf(ctx.rpm);
+    const slow = 1 + 1.0 * egr;
     plan.active = true;
     plan.qPilot = pilotMg * 1e-6 * LHV_DIESEL * eta;
     plan.qMain = mainMg * 1e-6 * LHV_DIESEL * eta;
     plan.soiMain = this.tdcPsi - ctx.soiBtdc;
-    plan.soiPilot = usePilot ? plan.soiMain - inj.pilotSeparationDeg : -1;
+    plan.soiPilot = usePilot ? plan.soiMain - ctx.pilotSepDeg : -1;
     plan.injDurationDeg = (mainMg / rate) * degPerMs;
     plan.pilotDuration = Math.max(5, 0.5 * degPerMs);
-    plan.premixDuration = Math.max(5, 0.6 * degPerMs);
-    plan.diffusionDuration = plan.injDurationDeg + 2.2 * degPerMs + 10;
+    plan.premixDuration = Math.max(5, 0.6 * degPerMs) * slow;
+    plan.diffusionDuration = (plan.injDurationDeg + 2.2 * degPerMs + 10) * (1 + 0.8 * egr);
   }
 
   private ignite(isPilot: boolean, ctx: CylinderContext): void {
@@ -190,8 +206,9 @@ export class Cylinder {
       plan.misfire = true;
       return;
     }
-    const degPerMs = Math.max(0.3, ctx.rpm * 0.006);
-    let tauMs = ignitionDelayMs(pBar, this.t);
+    const degPerMs = degPerMsOf(ctx.rpm);
+    // less oxygen with EGR → longer ignition delay
+    let tauMs = ignitionDelayMs(pBar, this.t) * (1 + 1.2 * this.egr);
     if (isPilot) {
       plan.socPilot = plan.soiPilot + tauMs * degPerMs;
     } else {
@@ -225,9 +242,16 @@ export class Cylinder {
     const qWall = h * geo.wallArea(this.phiOf(b)) * (this.t - ctx.wallTempK) * dt;
     const g = gammaOf(this.t);
     let p = this.p + ((g - 1) * (dQ - qWall) - g * this.p * (v1 - v0)) / v1;
+    // numerical guard rails (no damage model yet): the solver must never run away
     if (p < 1000) p = 1000;
+    if (p > 400e5) p = 400e5;
     this.p = p;
-    this.t = (p * v1) / (this.m * R_AIR);
+    let t = (p * v1) / (this.m * R_AIR);
+    if (t > 3500) {
+      t = 3500;
+      this.p = (this.m * R_AIR * t) / v1;
+    }
+    this.t = t;
     if (p > this.pMax) this.pMax = p;
     const dpsi = b - a;
     if (dpsi > 1e-6 && dQ > 0) {
@@ -243,6 +267,7 @@ export class Cylinder {
     const pr = Math.min(1, ctx.pEm / this.p);
     const tExh = this.t * Math.pow(pr, (g - 1) / g) * 1.12;
     const r = this.report;
+    r.egr = this.egr;
     r.pEvoBar = this.p / 1e5;
     r.pMaxBar = this.pMax / 1e5;
     r.combustionRateMax = this.rateMax;
