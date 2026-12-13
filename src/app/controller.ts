@@ -2,8 +2,20 @@ import { AudioEngine } from '../audio/audio-engine';
 import type { EngineDefinition } from '../data/engines/types';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
+import type { SoiSearchResult } from '../sim/tools';
+import { MapManager } from './maps';
 import type { MainToWorker, SimPerf, WorkerToMain } from './protocol';
 import SimWorker from '../sim/worker.ts?worker';
+
+/** one sample of a full-load pull, recorded for "Fix from pull" */
+export interface PullSample {
+  rpm: number;
+  lambda: number;
+  egtC: number;
+  airMg: number;
+  mg: number;
+  limiter: string;
+}
 
 export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
 
@@ -21,6 +33,12 @@ export class AppController {
   viewIndex = 0;
   /** UI-side pedal value (slider) */
   pedal = 0;
+  readonly maps: MapManager;
+  /** last complete dyno pull (for "Fix from pull") */
+  lastPull: PullSample[] | null = null;
+  private pullRec: PullSample[] = [];
+  onLearnData: ((d: { tableId: string; sum: number[]; weight: number[] }) => void) | null = null;
+  onSoiResult: ((r: SoiSearchResult) => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private audioRequested = false;
 
@@ -28,17 +46,39 @@ export class AppController {
     this.def = def;
     this.audio = new AudioEngine(def, def.sound);
     this.worker = new SimWorker();
+    this.maps = new MapManager(def, (m) => this.send(m));
     this.worker.onmessage = (ev: MessageEvent<WorkerToMain>) => {
-      if (ev.data.type === 'snapshot') {
-        this.snap = ev.data.snap;
-        this.perf = ev.data.perf;
+      const d = ev.data;
+      if (d.type === 'snapshot') {
+        this.snap = d.snap;
+        this.perf = d.perf;
+        this.recordPull(d.snap);
         if (this.snap.pullFinished) {
           this.pedal = 0;
           this.send({ type: 'pedal', value: 0 });
         }
+      } else if (d.type === 'learnData') {
+        this.onLearnData?.(d);
+      } else if (d.type === 'soiResult') {
+        this.onSoiResult?.(d.result);
       }
     };
     this.audio.onStateChange = () => this.emit();
+  }
+
+  private recordPull(s: SimSnapshot): void {
+    if (s.dynoMode === 'pull' && s.pedalEffective >= 99.5 && s.runState === 'run') {
+      this.pullRec.push({ rpm: s.rpm, lambda: s.lambda, egtC: s.egtC, airMg: s.airMg, mg: s.mg, limiter: s.limiter });
+    }
+    if (s.pullFinished) {
+      if (this.pullRec.length >= 30) {
+        this.lastPull = this.pullRec;
+        this.emit();
+      }
+      this.pullRec = [];
+    } else if (s.dynoMode !== 'pull' && this.pullRec.length) {
+      this.pullRec = [];
+    }
   }
 
   /** start audio on the first user gesture (iOS requirement) */

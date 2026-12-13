@@ -23,8 +23,15 @@ export class RiggedEngineVisual implements EngineVisual {
   private readonly valvesEx: Moving[][] = [];
   private readonly crank: THREE.Object3D | null;
   private readonly cam: THREE.Object3D | null;
+  private readonly flywheel: THREE.Object3D | null;
+  private readonly turboWheel: THREE.Object3D | null;
+  private readonly vtgRod: Moving | null;
+  private wheelAngle = 0;
+  private vtgRodX = 0;
   private readonly shellMats: { mat: THREE.Material & { opacity: number }; opacity: number; transparent: boolean; depthWrite: boolean }[] = [];
   private readonly internals: THREE.Object3D[] = [];
+  /** dense instanced shell detail (fins, bolts, ribs) – hidden in X-ray, stacked transparency turns white */
+  private readonly shellDetail: THREE.Object3D[] = [];
   private readonly pin0: number[] = [];
   private readonly tmp = { y: 0, z: 0 };
   private xray = false;
@@ -54,6 +61,10 @@ export class RiggedEngineVisual implements EngineVisual {
     this.crank = find(N.crankshaft);
     this.cam = find(N.camshaft);
     const fw = find(N.flywheel);
+    this.flywheel = fw;
+    this.turboWheel = find(N.turboWheel);
+    const rod = find(N.vtgRod);
+    this.vtgRod = rod ? { node: rod, restY: rod.position.x } : null;
     this.flywheelX = fw ? fw.getWorldPosition(new THREE.Vector3()).x : -0.3;
 
     // collect shell materials (cloned so the GLB's shared materials are not affected elsewhere)
@@ -68,6 +79,7 @@ export class RiggedEngineVisual implements EngineVisual {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       if (shell) {
+        if ((mesh as unknown as THREE.InstancedMesh).isInstancedMesh) this.shellDetail.push(mesh);
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const cloned = mats.map((m) => m.clone() as THREE.Material & { opacity: number });
         mesh.material = Array.isArray(mesh.material) ? cloned : cloned[0];
@@ -86,6 +98,7 @@ export class RiggedEngineVisual implements EngineVisual {
     const rad = (deg * Math.PI) / 180;
     if (this.crank) this.crank.rotation.x = rad;
     if (this.cam) this.cam.rotation.x = rad / 2;
+    if (this.flywheel) this.flywheel.rotation.x = rad;
     if (!this.xray) return; // internals are hidden behind the shell anyway
     for (let i = 0; i < this.pistons.length; i++) {
       const pinY = k.pistonPinY(deg, i);
@@ -106,6 +119,19 @@ export class RiggedEngineVisual implements EngineVisual {
     }
   }
 
+  setTurbo(turboRpm: number, vtgOpen: number, dt: number): void {
+    if (this.turboWheel) {
+      // real speed (up to 200 000 rpm) would alias; show a calm, monotonic spin instead
+      const revPerS = Math.min(6, turboRpm / 25000);
+      this.wheelAngle = (this.wheelAngle + revPerS * Math.PI * 2 * dt) % (Math.PI * 2);
+      this.turboWheel.rotation.x = this.wheelAngle;
+    }
+    if (this.vtgRod) {
+      this.vtgRodX += ((vtgOpen - 0.5) * 0.014 - this.vtgRodX) * Math.min(1, dt / 0.1);
+      this.vtgRod.node.position.x = this.vtgRod.restY + this.vtgRodX;
+    }
+  }
+
   setXray(on: boolean): void {
     this.xray = on;
     if (this.xrayApplied === on) return;
@@ -119,6 +145,7 @@ export class RiggedEngineVisual implements EngineVisual {
     for (const o of this.internals) {
       if (o !== this.crank) o.visible = on;
     }
+    for (const o of this.shellDetail) o.visible = !on;
   }
 
   dispose(): void {

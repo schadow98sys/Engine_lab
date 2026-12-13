@@ -10,6 +10,8 @@ export interface EngineVisual {
   readonly object: Object3D;
   /** crank angle in degrees (0..720, cylinder 1 firing TDC = 0) */
   setCrankAngle(deg: number): void;
+  /** turbo wheel spin (shown stroboscopically slowed) and VTG actuator rod (0 closed … 1 open) */
+  setTurbo?(turboRpm: number, vtgOpen: number, dt: number): void;
   /** X-ray: outer parts translucent, moving internals visible */
   setXray(on: boolean): void;
   /** world-space point where the dyno shaft attaches (flywheel centre) */
@@ -32,4 +34,7 @@ export const GLB_NODE_NAMES = {
   /** every node whose name starts with this becomes translucent in X-ray */
   shellPrefix: 'shell_',
   flywheel: 'flywheel',
+  /** optional: compressor wheel (rotates about X) and VTG actuator rod (moves along X) */
+  turboWheel: 'turbo_wheel',
+  vtgRod: 'vtg_rod',
 } as const;

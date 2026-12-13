@@ -7,6 +7,7 @@ import { CrankGeometry } from './engine/geometry';
 import { ThermalModel } from './engine/thermal';
 import { TurboSystem } from './engine/turbo';
 import { lookup2D } from './table';
+import { SoiSearch, VtgLearner } from './tools';
 
 export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
 
@@ -52,6 +53,27 @@ export interface SimSnapshot {
   misfire: number[];
   /** 0..1 fuel load relative to torque limit */
   load: number;
+  /** delivered quantity from the PD duration (mg) – `mg` is the commanded quantity */
+  mgActual: number;
+  /** measured fresh air per cylinder and stroke (mg) */
+  airMg: number;
+  egrPct: number;
+  pilotSepDeg: number;
+  injDurationDeg: number;
+  /** VTG pre-control from the map, % closed; vtgPos is the real position (0 closed … 1 open) */
+  vtgPilotPct: number;
+  /** cycle-averaged peak cylinder pressure (bar) and max pressure rise (bar/°CA) over all cylinders */
+  pMaxBar: number;
+  combRateMax: number;
+  boostLimitBar: number;
+  boostProtect: boolean;
+  egtProtect: boolean;
+  injectorLimit: boolean;
+  learnOn: boolean;
+  /** seconds of learn data collected */
+  learnSeconds: number;
+  /** Quick tune SOI search: progress 0..1, -1 = idle */
+  qtProgress: number;
 }
 
 function mulberry32(seed: number): () => number {
@@ -78,6 +100,8 @@ export class EngineSim {
   readonly turbo: TurboSystem;
   readonly thermal: ThermalModel;
   readonly dyno = new Dyno();
+  readonly learner: VtgLearner;
+  readonly soiSearch: SoiSearch;
   private readonly rng: () => number;
   private readonly ctx: CylinderContext;
   private readonly totalInertia: number;
@@ -107,6 +131,10 @@ export class EngineSim {
   private lambdaAvg = 99;
   private injPressure = 0;
   private frictionPower = 0;
+  private pMaxAll = 50;
+  private rateMaxAll = 0;
+  /** measured fresh air per cylinder (mg) */
+  airMg = 0;
 
   constructor(def: EngineDefinition, seed = 1) {
     this.def = def;
@@ -125,11 +153,13 @@ export class EngineSim {
     this.turbo = new TurboSystem(def);
     this.thermal = new ThermalModel(def);
     this.totalInertia = def.inertia + this.dyno.inertia;
-    this.maxMg = Math.max(...def.ecu.torqueLimitMg.v);
+    this.maxMg = Math.max(...def.ecu.tables['fuel.torque'].v);
     this.ctx = {
-      rpm: 0, pIm: P_AMB, tIm: T_AMB, pEm: P_AMB, ve: 0.9, mgCommand: 0, soiBtdc: 0,
+      rpm: 0, pIm: P_AMB, tIm: T_AMB, pEm: P_AMB, ve: 0.9, mg: 0, mgCommand: 0, soiBtdc: 0, pilotSepDeg: 8, egr: 0,
       wallTempK: 400, misfireTempK: 700, noise: 0,
     };
+    this.learner = new VtgLearner(this.ecu.maps.vtg);
+    this.soiSearch = new SoiSearch();
     this.dyno.pullEnd = def.governor.startRpm;
     this.reset(85);
   }
@@ -146,6 +176,8 @@ export class EngineSim {
     this.thermal.reset(engineTempC);
     this.turbo.reset(T_AMB);
     this.ecu.reset();
+    this.ecu.soiTrim = 0;
+    this.soiSearch.cancel();
     this.torqueCycle = 0;
     this.torqueDisplay = 0;
     this.rpmAvg = 0;
@@ -225,15 +257,19 @@ export class EngineSim {
     const cranking = this.starterOn;
 
     // --- air estimate for ECU + flows ---
-    const ve = lookup2D(def.ecu.ve, rpm, turbo.pIm / 1e5);
-    const airKgPerCyl = (ve * turbo.pIm * this.geo.displacement) / (R_AIR * turbo.tIm);
+    const ve = lookup2D(def.ve, rpm, turbo.pIm / 1e5);
+    const egr = this.ecu.egr;
+    const tCharge = turbo.tIm * (1 - egr) + 400 * egr;
+    const airKgPerCyl = ((ve * turbo.pIm * this.geo.displacement) / (R_AIR * tCharge)) * (1 - egr);
+    this.airMg = airKgPerCyl * 1e6;
     this.ecu.step(dt, {
-      rpm, pedal: pedalEff, coolantC: thermal.coolant, airMgPerCyl: airKgPerCyl * 1e6,
+      rpm, pedal: pedalEff, coolantC: thermal.coolant, airMgPerCyl: this.airMg,
+      mapBarAbs: turbo.pIm / 1e5, egtC: thermal.egt,
       fuelEnable: this.fuelEnable && this.keyOn, cranking,
     });
     const cycles = rpm / 120; // per second per cylinder
     const mAir = airKgPerCyl * def.cylinders * cycles;
-    const mFuel = this.ecu.mgCommand * 1e-6 * def.cylinders * cycles;
+    const mFuel = this.ecu.mgActual * 1e-6 * def.cylinders * cycles;
 
     // --- cylinders ---
     const ctx = this.ctx;
@@ -242,8 +278,11 @@ export class EngineSim {
     ctx.tIm = turbo.tIm;
     ctx.pEm = turbo.pEm;
     ctx.ve = ve;
+    ctx.mg = this.ecu.mgActual;
     ctx.mgCommand = this.ecu.mgCommand;
     ctx.soiBtdc = this.ecu.soiBtdc;
+    ctx.pilotSepDeg = this.ecu.pilotSepDeg;
+    ctx.egr = this.ecu.egr;
     ctx.wallTempK = thermal.coolant + 273.15 + (rpm > 300 ? 110 : 40);
     ctx.misfireTempK = this.glowRemaining > 0 || (cranking && thermal.coolant < 40) ? 650 : 700;
     ctx.noise = this.rng() * 2 - 1;
@@ -267,6 +306,8 @@ export class EngineSim {
         this.lambdaAvg += ((r.mg > 0.1 ? r.lambda : 99) - this.lambdaAvg) * 0.35;
         if (r.mg <= 0.1) this.lambdaAvg = 99;
         this.injPressure = r.injPressureBar;
+        this.pMaxAll += (r.pMaxBar - this.pMaxAll) * 0.25;
+        this.rateMaxAll += (r.combustionRateMax - this.rateMaxAll) * 0.25;
       }
     }
     if (rpm < 30) {
@@ -312,10 +353,26 @@ export class EngineSim {
     this.rpmAvg += (this.rpm - this.rpmAvg) * Math.min(1, dt / 0.06);
 
     // --- turbo + thermal ---
-    turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, T_AMB, rpm);
+    turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, T_AMB, this.ecu.vtgPilot);
     thermal.step(dt, mFuel * LHV_DIESEL, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
 
     this.time += dt;
+  }
+
+  /** slow bookkeeping (learning, quick tune), called once per worker tick */
+  tools(dt: number): void {
+    const running = this.runState === 'run';
+    this.learner.update(dt, running, this.rpmAvg, this.ecu.mgCommand, this.ecu.boostTargetBar, this.turbo.pIm / 1e5, this.turbo.vtg);
+    this.soiSearch.update(dt, this);
+  }
+
+  /** mean peak pressure / pressure rise over the last cycles (all cylinders) */
+  get pMaxBar(): number {
+    return this.pMaxAll;
+  }
+
+  get combRateMax(): number {
+    return this.rateMaxAll;
   }
 
   snapshot(out?: SimSnapshot): SimSnapshot {
@@ -327,6 +384,8 @@ export class EngineSim {
       pedal: 0, pedalEffective: 0, limiter: 'off', governorActive: false, dynoMode: 'free', dynoTargetRpm: 2000,
       pullRpm: 0, pullFinished: false, brakeTorqueNm: 0,
       combRate: new Array<number>(n).fill(0), pEvo: new Array<number>(n).fill(1), misfire: new Array<number>(n).fill(0), load: 0,
+      mgActual: 0, airMg: 0, egrPct: 0, pilotSepDeg: 0, injDurationDeg: 0, vtgPilotPct: 0, pMaxBar: 0, combRateMax: 0,
+      boostLimitBar: 2.5, boostProtect: false, egtProtect: false, injectorLimit: false, learnOn: false, learnSeconds: 0, qtProgress: -1,
     };
     const rpm = this.rpm;
     s.t = this.time;
@@ -370,7 +429,24 @@ export class EngineSim {
       s.pEvo[i] = r.pEvoBar;
       s.misfire[i] = r.misfire ? 1 : 0;
     }
-    s.load = Math.min(1, this.ecu.mgCommand / this.maxMg);
+    s.load = Math.min(1, this.ecu.mgActual / this.maxMg);
+    const ecu = this.ecu;
+    const on = rpm > 300 && ecu.mgActual > 0;
+    s.mgActual = ecu.mgActual;
+    s.airMg = rpm > 30 ? this.airMg : 0;
+    s.egrPct = on ? ecu.egr * 100 : 0;
+    s.pilotSepDeg = ecu.pilotSepDeg;
+    s.injDurationDeg = ecu.durationDeg;
+    s.vtgPilotPct = (1 - ecu.vtgPilot) * 100;
+    s.pMaxBar = on ? this.pMaxAll : 0;
+    s.combRateMax = on ? this.rateMaxAll : 0;
+    s.boostLimitBar = ecu.boostLimitBar;
+    s.boostProtect = ecu.boostProtect;
+    s.egtProtect = ecu.egtProtect;
+    s.injectorLimit = ecu.injectorLimit;
+    s.learnOn = this.learner.on;
+    s.learnSeconds = this.learner.seconds;
+    s.qtProgress = this.soiSearch.progress;
     return s;
   }
 }

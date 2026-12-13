@@ -13,8 +13,8 @@ export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void
   f[AF.AIRFLOW] = sim.turbo.massFlowAir;
   f[AF.PEDAL] = s.pedalEffective / 100;
   f[AF.GOVERNOR] = s.governorActive ? 1 : 0;
-  f[AF.OVERRUN] = s.mg <= 0.01 && s.rpm > 1100 ? 1 : 0;
-  f[AF.MG] = s.mg;
+  f[AF.OVERRUN] = s.mgActual <= 0.01 && s.rpm > 1100 ? 1 : 0;
+  f[AF.MG] = s.mgActual;
   f[AF.COOLANT] = s.coolantC;
   f[AF.VTG] = s.vtgPos;
   f[AF.PEM] = sim.turbo.pEm / 1e5;

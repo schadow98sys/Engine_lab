@@ -26,7 +26,9 @@ Modell als GLB, lädt es über diesen Weg wieder und prüft, dass sich die Kolbe
 | Nockenwelle | `camshaft` | Rotation um X = halber Kurbelwinkel |
 | Einlassventile | `valve_in_<zyl>_<k>` (k = 1…4) | Y nach unten um den Ventilhub |
 | Auslassventile | `valve_ex_<zyl>_<k>` | Y nach unten um den Ventilhub |
-| Schwungrad | `flywheel` | Andockpunkt der Prüfstandswelle |
+| Schwungrad | `flywheel` | Andockpunkt der Prüfstandswelle, dreht mit dem Kurbelwinkel um X |
+| Verdichterrad (optional) | `turbo_wheel` | dreht um X, optisch gedrosselt (echte 100k rpm wären bei 60 fps nur Flimmern) |
+| VTG-Stellstange (optional) | `vtg_rod` | X-Verschiebung ±7 mm je nach VTG-Stellung |
 | Außenteile | alles, dessen Name mit `shell_` beginnt (auch Gruppen) | wird im X-ray-Modus halbtransparent |
 
 Zylindernummern wie im Motor (Zylinder 1 = Zahnriemenseite). Zündfolge und Zündabstände kommen
@@ -34,6 +36,8 @@ aus den Motordaten (`src/data/engines/`), nicht aus dem Modell.
 
 ## Tipps
 
-- Unter ~100 k Dreiecke bleiben (iPhone, 60 fps).
+- Unter ~150 k Dreiecke bleiben (iPhone, 60 fps). Das prozedurale Modell inkl. Prüfstand liegt bei ~130 k Dreiecken und ~110 Draw Calls pro Pass.
+- Statische Teile pro Material zusammenfassen (weniger Draw Calls); das prozedurale Modell macht das automatisch (`src/render/model/merge.ts`).
+- Dichte Instanz-Details (Rippen, Schrauben, Lamellen als InstancedMesh) werden im X-ray ausgeblendet.
 - PBR-Materialien (Metallic/Roughness), keine eingebackenen Lichter.
 - Draco-Kompression ist möglich, braucht dann aber den DRACOLoader (noch nicht eingebaut → TODO).

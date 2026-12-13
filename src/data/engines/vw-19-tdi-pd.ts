@@ -12,42 +12,68 @@ import type { EngineDefinition } from './types';
  */
 
 const RPM = [600, 800, 1000, 1250, 1500, 1750, 1900, 2250, 2500, 3000, 3500, 4000, 4500, 5000];
-const PEDAL = [0, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
-const MG = [0, 5, 10, 20, 30, 40, 50, 60];
+const PEDAL = [0, 10, 20, 30, 40, 50, 60, 80, 100];
+const MG = [0, 5, 10, 15, 20, 30, 40, 50, 60];
+/** fresh air per cylinder and stroke (mg), as the air-mass meter reports it */
+const AIR = [200, 350, 500, 600, 700, 800, 900, 1050, 1200];
 const BAR = [0.8, 1.0, 1.4, 1.8, 2.2, 2.6];
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+/** build a row-major table from f(x, y) */
+const grid = (ys: number[], f: (x: number, y: number, i: number) => number) => ys.flatMap((y) => RPM.map((x, i) => f(x, y, i)));
 
 // Torque limiter: max mg/stroke over rpm (calibrated, see tests/unit/sim-plausibility.test.ts)
 const TORQUE_LIMIT = [20, 24, 27, 33.2, 38.2, 41.2, 41.4, 42.2, 42.3, 40.6, 37.8, 35.4, 32.3, 28];
 
 // Driver demand: progressive pedal curve, slightly less fuel per pedal at high rpm.
-const driverDemand = PEDAL.map((p) =>
-  RPM.map((r) => {
-    const f = Math.pow(p / 100, 1.15);
-    const rpmFactor = 1 - 0.12 * Math.max(0, (r - 2000) / 3000);
-    return Math.round(58 * f * rpmFactor * 10) / 10;
-  }),
-);
+const driverDemand = grid(PEDAL, (r, p) => r1(58 * Math.pow(p / 100, 1.15) * (1 - 0.12 * Math.max(0, (r - 2000) / 3000))));
+
+// Smoke limiter: mg allowed for the measured fresh air, minimum lambda over rpm.
+const LAMBDA_MIN_RPM = [600, 1000, 1500, 1900, 3000, 4000, 5000];
+const LAMBDA_MIN = [1.45, 1.35, 1.25, 1.18, 1.18, 1.2, 1.25];
+function lambdaMin(r: number): number {
+  let i = 0;
+  while (i < LAMBDA_MIN_RPM.length - 2 && r > LAMBDA_MIN_RPM[i + 1]) i++;
+  const t = clamp01((r - LAMBDA_MIN_RPM[i]) / (LAMBDA_MIN_RPM[i + 1] - LAMBDA_MIN_RPM[i]));
+  return LAMBDA_MIN[i] + (LAMBDA_MIN[i + 1] - LAMBDA_MIN[i]) * t;
+}
+const smoke = grid(AIR, (r, air) => Math.min(75, r1(air / (14.5 * lambdaMin(r)))));
+
+// Injection pressure + PD flow model (must match the simulation, see src/sim/engine/injection.ts)
+export const PD_INJECTION = { pressureBase: 200, pressurePerRpm: 0.3, pressurePerMg: 12, pressureMax: 2050, flowCoeff: 0.85 };
+function durationDeg(r: number, mg: number): number {
+  const p = Math.min(PD_INJECTION.pressureMax, PD_INJECTION.pressureBase + PD_INJECTION.pressurePerRpm * r + PD_INJECTION.pressurePerMg * mg);
+  const rate = PD_INJECTION.flowCoeff * Math.sqrt(p);
+  return (mg / rate) * Math.max(0.3, r * 0.006);
+}
+const duration = grid(MG, (r, m) => r2(durationDeg(r, m)));
 
 // Start of injection (° BTDC): later at idle (less noise), earlier with rpm and load.
-const soi = MG.map((m) =>
-  RPM.map((r) => {
-    const v = 1.5 + 11 * Math.min(1, Math.max(0, (r - 700) / 3600)) + 5 * Math.min(1, m / 50) * (r / 5000) + 1.5 * Math.min(1, m / 50);
-    return Math.round(v * 10) / 10;
-  }),
-);
+const soi = grid(MG, (r, m) => r1(1.5 + 11 * clamp01((r - 700) / 3600) + 5 * Math.min(1, m / 50) * (r / 5000) + 1.5 * Math.min(1, m / 50)));
+
+// Pilot separation (°CA): constant 8° in the series calibration.
+const pilot = grid(MG, () => 8);
 
 // Boost target (bar absolute) over rpm × mg.
 const BOOST_FULL = [1.05, 1.15, 1.35, 1.6, 1.9, 2.1, 2.15, 2.15, 2.15, 2.12, 2.08, 2.0, 1.9, 1.8];
-const boostTarget = MG.map((m) =>
-  RPM.map((_, i) => {
-    const load = Math.min(1, Math.max(0, (m - 8) / 30));
-    return Math.round((1.0 + (BOOST_FULL[i] - 1.0) * load) * 100) / 100;
-  }),
-);
+const boostAt = (i: number, m: number) => 1.0 + (BOOST_FULL[i] - 1.0) * clamp01((m - 8) / 30);
+const boostTarget = grid(MG, (_r, m, i) => r2(boostAt(i, m)));
+
+// VTG pre-control (% closed): open near idle, closing with load and opening again at high rpm.
+const vtgPilot = grid(MG, (r, m, i) => {
+  const w = clamp01((r2(boostAt(i, m)) - 1.05) / 0.5);
+  const ffLoad = Math.min(0.75, Math.max(0.1, 0.15 + (0.55 * (r - 1500)) / 2500));
+  return Math.round((1 - (0.6 * (1 - w) + ffLoad * w)) * 100);
+});
+
+// EGR (%) at idle and part load only, closed at full load.
+const egr = grid(MG, (r, m) => Math.round(30 * clamp01((25 - m) / 15) * clamp01((3500 - r) / 1500)));
 
 // Volumetric efficiency (0..1) over rpm × manifold pressure.
 const VE_RPM = [0.84, 0.86, 0.88, 0.9, 0.91, 0.92, 0.925, 0.93, 0.93, 0.92, 0.91, 0.895, 0.875, 0.85];
-const ve = BAR.map((b) => VE_RPM.map((v) => Math.round((v + 0.02 * Math.min(1, Math.max(0, (b - 1) / 1.2))) * 1000) / 1000));
+const ve = BAR.map((b) => VE_RPM.map((v) => Math.round((v + 0.02 * clamp01((b - 1) / 1.2)) * 1000) / 1000));
 
 export const VW_19_TDI_PD: EngineDefinition = {
   id: 'vw-19-tdi-pd-105',
@@ -69,34 +95,35 @@ export const VW_19_TDI_PD: EngineDefinition = {
   rated: { powerKw: 77, powerRpm: 4000, torqueNm: 250, torqueRpm: 1900 },
 
   idleRpm: 880,
-  idleRpmCold: 980,
   governor: { startRpm: 4350, endRpm: 4800 },
 
   injection: {
     system: 'pumpe-duese',
-    pressureBase: 200,
-    pressurePerRpm: 0.3,
-    pressurePerMg: 12,
-    pressureMax: 2050,
-    flowCoeff: 0.85,
+    ...PD_INJECTION,
     pilotMg: 1.5,
-    pilotSeparationDeg: 8,
+    maxMg: 75,
     pilotMaxRpm: 5000,
   },
 
+  ve: { x: RPM, y: BAR, v: ve },
+
   ecu: {
-    torqueLimitMg: { x: RPM, v: TORQUE_LIMIT },
-    driverDemandMg: { x: RPM, y: PEDAL, v: driverDemand },
-    smokeLambdaMin: {
-      x: [600, 1000, 1500, 1900, 3000, 4000, 5000],
-      v: [1.45, 1.35, 1.25, 1.18, 1.18, 1.2, 1.25],
+    tables: {
+      'fuel.demand': { x: RPM, y: PEDAL, v: driverDemand },
+      'fuel.torque': { x: RPM, v: TORQUE_LIMIT },
+      'fuel.smoke': { x: RPM, y: AIR, v: smoke },
+      'fuel.duration': { x: RPM, y: MG, v: duration },
+      'timing.soi': { x: RPM, y: MG, v: soi },
+      'timing.pilot': { x: RPM, y: MG, v: pilot },
+      'boost.target': { x: RPM, y: MG, v: boostTarget },
+      'boost.vtg': { x: RPM, y: MG, v: vtgPilot },
+      'boost.limit': { x: RPM, v: RPM.map(() => 2.5) },
+      'egr.rate': { x: RPM, y: MG, v: egr },
+      'start.glow': { x: [-20, 0, 15, 25], v: [10, 5, 2, 0] },
+      'start.mg': { x: [-20, 0, 20, 80], v: [18, 16, 14, 14] },
+      'idle.target': { x: [-20, -10, 20, 50, 80, 110], v: [980, 980, 947, 913, 880, 880] },
     },
-    soiDeg: { x: RPM, y: MG, v: soi },
     soiColdAdvancePerK: 0.04,
-    boostTargetBar: { x: RPM, y: MG, v: boostTarget },
-    ve: { x: RPM, y: BAR, v: ve },
-    glowTimeS: { x: [-20, 0, 15, 25], v: [10, 5, 2, 0] },
-    crankingMg: 14,
   },
 
   turbo: {
