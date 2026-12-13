@@ -9,17 +9,20 @@ import { AppController } from './app/controller';
 import { VW_19_TDI_PD } from './data/engines/vw-19-tdi-pd';
 import { DynoScreen } from './ui/screens/dyno';
 import { SettingsScreen } from './ui/screens/settings';
+import { TuneScreen } from './ui/screens/tune';
 import { Shell } from './ui/shell';
 
 const app = new AppController(VW_19_TDI_PD);
 const shell = new Shell(app);
 const dyno = new DynoScreen(app);
 const settings = new SettingsScreen(app);
-shell.main.append(dyno.root, settings.root);
+const tune = new TuneScreen(app);
+shell.main.append(dyno.root, tune.root, settings.root);
 document.getElementById('app')!.append(shell.root);
 
 function syncScreens(): void {
   dyno.root.classList.toggle('active', app.screen === 'dyno');
+  tune.root.classList.toggle('active', app.screen === 'tune');
   settings.root.classList.toggle('active', app.screen === 'settings');
 }
 app.onChange(syncScreens);
@@ -46,6 +49,7 @@ function frame(now: number): void {
   if (s) {
     shell.update(s);
     dyno.update(s, now, app.screen === 'dyno');
+    tune.update(s, now, app.screen === 'tune');
   }
   settings.update(now);
   requestAnimationFrame(frame);
@@ -57,6 +61,7 @@ Object.assign(window, {
   __engineLab: {
     glbSelfTest: async () => (await import('./render/glb-selftest')).glbSelfTest(VW_19_TDI_PD),
     snapshot: () => app.snap,
+    maps: () => ({ active: app.maps.active.name, list: app.maps.maps.map((m) => m.name) }),
     perf: () => app.perf,
   },
 });

@@ -16,7 +16,7 @@ const { chromium } = require('playwright');
   await page.click('.start-btn');
   await page.waitForTimeout(3500);
   await page.screenshot({ path: `${out}/02-idle.png` });
-  await page.click('.seg button:nth-child(2)');
+  await page.click('.ctrl .seg button:nth-child(2)');
   await page.click('.quick button:nth-child(3)');
   await page.waitForTimeout(5000);
   await page.screenshot({ path: `${out}/03-hold-wot.png` });

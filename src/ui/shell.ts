@@ -2,6 +2,7 @@ import type { AppController, ScreenId } from '../app/controller';
 import type { SimSnapshot } from '../sim/engine-sim';
 import { h, setText, svg, toggleClass } from './dom';
 import { BRAND_MARK, ICONS } from './icons';
+import { MapMenu } from './map-menu';
 
 interface NavDef {
   id: ScreenId;
@@ -13,7 +14,7 @@ interface NavDef {
 
 const NAV: NavDef[] = [
   { id: 'garage', label: 'Garage', icon: ICONS.garage, phase: 4 },
-  { id: 'tune', label: 'Tune', icon: ICONS.tune, phase: 2 },
+  { id: 'tune', label: 'Tune', icon: ICONS.tune },
   { id: 'dyno', label: 'Dyno', icon: ICONS.dyno },
   { id: 'logs', label: 'Logs', icon: ICONS.logs, phase: 3 },
   { id: 'sound', label: 'Sound Lab', icon: ICONS.sound, phase: 5 },
@@ -25,12 +26,12 @@ const NAV: NavDef[] = [
 
 /** Warning light definitions. `na` = not simulated yet (shown dashed, never lit). */
 const LIGHTS = [
-  { id: 'KNOCK', na: 'Klopfen gibt es beim Diesel nicht – Klopfmodell für Benziner kommt in Phase 3/4' },
-  { id: 'LEAN', na: 'Gemisch-Warnung kommt mit dem Schadensmodell in Phase 3' },
-  { id: 'FUEL', na: 'Kraftstoffdruck-Warnung kommt in Phase 3' },
-  { id: 'BOOST', na: '' },
-  { id: 'HOT', na: '' },
-  { id: 'LIMIT', na: '' },
+  { id: 'KNOCK', na: '', title: 'Nageln zu hart: Spitzendruck > 185 bar oder Druckanstieg > 12 bar/°KW' },
+  { id: 'LEAN', na: 'Ein Diesel läuft immer mager – die Lampe gibt es nur bei Benzinern', title: '' },
+  { id: 'FUEL', na: '', title: 'Rauch (λ < 1,05) oder Pumpe-Düse-Element am Anschlag' },
+  { id: 'BOOST', na: '', title: 'Überladen oder Ladedruck-Begrenzung greift' },
+  { id: 'HOT', na: '', title: 'Abgas > 820 °C / Kühlmittel > 105 °C oder EGT-Schutz aktiv' },
+  { id: 'LIMIT', na: '', title: 'Abregler oder eine Schutzfunktion nimmt Menge weg' },
 ] as const;
 
 const RUN_TEXT: Record<SimSnapshot['runState'], string> = {
@@ -58,6 +59,9 @@ export class Shell {
   private readonly targetVal: HTMLElement;
   private readonly targetUnit: HTMLElement;
   private overboostTime = 0;
+  private knockTime = 0;
+  private smokeTime = 0;
+  readonly mapMenu: MapMenu;
   private lastT = 0;
 
   constructor(app: AppController) {
@@ -79,7 +83,7 @@ export class Shell {
     // --- header ---
     const lights = h('div.lights');
     for (const l of LIGHTS) {
-      const e = h('span.light', { text: l.id, title: l.na || l.id });
+      const e = h('span.light', { text: l.id, title: l.na || l.title });
       if (l.na) e.classList.add('na');
       this.lights.set(l.id, e);
       lights.append(e);
@@ -87,9 +91,10 @@ export class Shell {
     this.runEl = h('span.run', { text: 'OFF' });
     this.xrayBtn = h('button.pill-btn', { text: 'X-ray', onclick: () => app.toggleXray(), title: 'Motor durchsichtig: Kolben, Kurbelwelle, Ventile' });
     const viewBtn = h('button.pill-btn', { text: 'View', onclick: () => app.nextView(), title: 'Kameraposition wechseln' });
+    this.mapMenu = new MapMenu(app);
     const head = h('header.head', {},
       h('span.engine-name', { text: app.def.displayName }),
-      h('span.chip', { text: 'Base map', title: 'Aktive Kennfeld-Map (Map-Verwaltung kommt mit dem Tune-Screen in Phase 2)' }),
+      this.mapMenu.chip,
       h('span.sep-dot'),
       lights,
       h('span.head-spacer'),
@@ -135,7 +140,7 @@ export class Shell {
     );
 
     this.main = h('main.main');
-    this.root = h('div.shell', {}, nav, head, this.main, ctrl);
+    this.root = h('div.shell', {}, nav, head, this.main, ctrl, this.mapMenu.pop);
     app.onChange(() => this.syncStatic());
     this.syncStatic();
   }
@@ -183,14 +188,24 @@ export class Shell {
     const dt = Math.max(0, Math.min(0.2, s.t - this.lastT));
     this.lastT = s.t;
     // lights
+    const running = s.runState === 'run';
     const over = s.boostBar > s.boostTargetBar + 0.25 && s.boostBar > 0.3;
     this.overboostTime = over ? this.overboostTime + dt : 0;
-    const boostOn = this.overboostTime > 0.3;
-    const hot = s.coolantC > 105 || s.egtC > 820;
+    const boostOn = this.overboostTime > 0.3 || s.boostProtect;
+    const hot = s.coolantC > 105 || s.egtC > 820 || s.egtProtect;
+    const knock = running && (s.pMaxBar > 185 || s.combRateMax > 12);
+    this.knockTime = knock ? this.knockTime + dt : 0;
+    const smoke = running && s.mgActual > 1 && (s.lambda < 1.05 || s.injectorLimit);
+    this.smokeTime = smoke ? this.smokeTime + dt : 0;
+    toggleClass(this.lights.get('KNOCK')!, 'on', this.knockTime > 0.2);
+    toggleClass(this.lights.get('KNOCK')!, 'red', running && (s.pMaxBar > 220 || s.combRateMax > 16));
+    toggleClass(this.lights.get('FUEL')!, 'on', this.smokeTime > 0.3);
+    toggleClass(this.lights.get('FUEL')!, 'red', running && s.lambda < 0.95);
     toggleClass(this.lights.get('BOOST')!, 'on', boostOn);
+    toggleClass(this.lights.get('BOOST')!, 'red', s.boostProtect);
     toggleClass(this.lights.get('HOT')!, 'on', hot);
     toggleClass(this.lights.get('HOT')!, 'red', s.coolantC > 112 || s.egtC > 850);
-    toggleClass(this.lights.get('LIMIT')!, 'on', s.governorActive && s.runState === 'run');
+    toggleClass(this.lights.get('LIMIT')!, 'on', running && (s.governorActive || s.limiter === 'protect'));
 
     // run state
     setText(this.runEl, RUN_TEXT[s.runState]);
@@ -198,11 +213,11 @@ export class Shell {
 
     // key + start
     toggleClass(this.keyBtn, 'on', s.keyOn);
-    const running = s.runState === 'run' || s.runState === 'crank';
-    setText(this.startBtn, running ? 'STOP' : s.runState === 'glow' ? 'GLOW' : 'START');
-    this.startBtn.className = `start-btn ${running ? 'stop' : s.runState === 'glow' ? 'glow' : s.keyOn ? 'start' : ''}`;
+    const turning = s.runState === 'run' || s.runState === 'crank';
+    setText(this.startBtn, turning ? 'STOP' : s.runState === 'glow' ? 'GLOW' : 'START');
+    this.startBtn.className = `start-btn ${turning ? 'stop' : s.runState === 'glow' ? 'glow' : s.keyOn ? 'start' : ''}`;
     this.startBtn.disabled = !s.keyOn;
-    this.startBtn.title = s.runState === 'glow' ? `Vorglühen noch ${s.glowRemaining.toFixed(1)} s – Start geht auch jetzt, dann orgelt er länger` : running ? 'Motor abstellen' : 'Motor starten';
+    this.startBtn.title = s.runState === 'glow' ? `Vorglühen noch ${s.glowRemaining.toFixed(1)} s – Start geht auch jetzt, dann orgelt er länger` : turning ? 'Motor abstellen' : 'Motor starten';
 
     // throttle: in pull mode the dyno forces WOT
     this.drawPedal(s.dynoMode === 'pull' ? s.pedalEffective : this.app.pedal);
