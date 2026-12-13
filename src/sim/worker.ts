@@ -86,6 +86,12 @@ function tick(): void {
   }
   snap = sim.snapshot(snap);
   sim.updateLights(elapsed, snap);
+  while (sim.damage.events.length) {
+    const ev = sim.damage.events.shift()!;
+    logRec.event({ t: logRec.now, kind: ev.fatal ? 'failure' : 'damage', text: ev.title });
+    const msg: WorkerToMain = { type: 'damage', ev, logT: logRec.now };
+    self.postMessage(msg);
+  }
   const run = pullRec.sample(snap);
   if (run) {
     const msg: WorkerToMain = { type: 'pullRun', run };
@@ -116,7 +122,14 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
       sim.setAmbient(m.pMbar, m.tC);
       break;
     case 'damageEnabled':
-      break; // wired with the damage model
+      sim.damage.enabled = m.on;
+      break;
+    case 'repair':
+      sim.repair();
+      break;
+    case 'damageRestore':
+      sim.damage.restore(m.load, m.stage, m.failureText);
+      break;
     case 'audioPort':
       audioPort = m.port;
       break;

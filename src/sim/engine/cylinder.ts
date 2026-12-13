@@ -82,6 +82,11 @@ export class Cylinder {
   private injPressure = 0;
   /** EGR fraction of the current cycle (slows the combustion down) */
   private egr = 0;
+  /** damage model: fraction of trapped mass lost per cycle (leak), extra clearance volume (m³), burning fraction */
+  leak = 0;
+  extraVolume = 0;
+  burn = 1;
+  private leakPerDeg = 0;
   /** last finished cycle (valid if hasReport) */
   readonly report: CycleReport;
   hasReport = false;
@@ -162,8 +167,10 @@ export class Cylinder {
     const mRes = mCharge * xr;
     this.m = mCharge + mRes;
     this.t = (mCharge * tCharge + mRes * 800) / this.m + 15;
-    const v = geo.volume(this.ivc);
+    const v = geo.volume(this.ivc) + this.extraVolume;
     this.p = (this.m * R_AIR * this.t) / v;
+    // leak spread over the closed part of the cycle (~IVC → EVO)
+    this.leakPerDeg = this.leak > 0 ? -Math.log(1 - this.leak) / Math.max(60, this.evoPsi) : 0;
     this.closed = true;
     this.qPrev = 0;
     this.pMax = this.p;
@@ -171,8 +178,10 @@ export class Cylinder {
 
     const plan = this.plan;
     plan.reset();
-    const mg = Math.max(0, ctx.mg * this.trim * (1 + 0.012 * ctx.noise));
-    this.mFuel = mg * 1e-6;
+    const mgInj = Math.max(0, ctx.mg * this.trim * (1 + 0.012 * ctx.noise));
+    this.mFuel = mgInj * 1e-6;
+    // holed piston: the fuel is injected but hardly burns (it leaves as smoke)
+    const mg = mgInj * this.burn;
     if (mg <= 0.05) return;
 
     const inj = def.injection;
@@ -230,8 +239,8 @@ export class Cylinder {
       if (plan.socMain < 0 && a <= plan.soiMain && b > plan.soiMain) this.ignite(false, ctx);
     }
     const geo = this.geo;
-    const v0 = geo.volume(this.phiOf(a));
-    const v1 = geo.volume(this.phiOf(b));
+    const v0 = geo.volume(this.phiOf(a)) + this.extraVolume;
+    const v1 = geo.volume(this.phiOf(b)) + this.extraVolume;
     const q = plan.released(b);
     const dQ = q - this.qPrev;
     this.qPrev = q;
@@ -252,7 +261,13 @@ export class Cylinder {
       this.p = (this.m * R_AIR * t) / v1;
     }
     this.t = t;
-    if (p > this.pMax) this.pMax = p;
+    if (this.leakPerDeg > 0 && this.p > ctx.pIm) {
+      // blow-by / gasket leak: mass escapes, temperature stays → pressure drops with it
+      const f = Math.exp(-this.leakPerDeg * (b - a));
+      this.m *= f;
+      this.p *= f;
+    }
+    if (this.p > this.pMax) this.pMax = this.p;
     const dpsi = b - a;
     if (dpsi > 1e-6 && dQ > 0) {
       const rate = ((g - 1) * dQ) / (v1 * dpsi) / 1e5;

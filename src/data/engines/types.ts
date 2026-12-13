@@ -103,6 +103,12 @@ export interface EngineDefinition {
     minOnS: number;
   };
 
+  /** damage model data (limits live in src/sim/damage.ts LIMITS, engine-specific factors here) */
+  damage: {
+    /** per cylinder heat factor of the piston crown (cooling differences, deterministic) */
+    cylinderHeat: readonly number[];
+  };
+
   turbo: {
     /** shaft inertia kg m² */
     inertia: number;

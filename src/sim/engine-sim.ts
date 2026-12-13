@@ -9,6 +9,7 @@ import { TurboSystem } from './engine/turbo';
 import { lookup2D } from './table';
 import { SoiSearch, VtgLearner } from './tools';
 import { WarningLights, type LightReason } from './warnings';
+import { DamageModel, type DamageInputs } from './damage';
 
 export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
 
@@ -87,6 +88,17 @@ export interface SimSnapshot {
   ambientC: number;
   /** most loaded component (damage model), % */
   damageMaxPct: number;
+  /** per part (order: damageParts(def)): load 0…2.2 and stage 0/1/2 */
+  damageLoad: number[];
+  damageStage: number[];
+  /** engine broken (rod / bearing): start blocked until repair */
+  seized: boolean;
+  damageEnabled: boolean;
+  /** piston crown temperatures (°C) */
+  pistonTempC: number[];
+  /** smoke colours from damage 0..1 */
+  oilSmoke: number;
+  waterSmoke: number;
 }
 
 /**
@@ -126,6 +138,8 @@ export class EngineSim {
   readonly learner: VtgLearner;
   readonly soiSearch: SoiSearch;
   readonly lights: WarningLights;
+  readonly damage: DamageModel;
+  private readonly dIn: DamageInputs;
   private readonly rng: () => number;
   private readonly ctx: CylinderContext;
   private readonly totalInertia: number;
@@ -195,6 +209,11 @@ export class EngineSim {
     this.learner = new VtgLearner(this.ecu.maps.vtg);
     this.soiSearch = new SoiSearch();
     this.lights = new WarningLights(def);
+    this.damage = new DamageModel(def);
+    this.dIn = {
+      dt: 0, rpm: 0, running: false, coolantC: 20, oilC: 20, oilPressureBar: 0, mapBarAbs: 1, turboRpm: 0, turboMaxRpm: def.turbo.maxRpm,
+      egtC: 20, soiBtdc: 0, mg: 0, torqueNm: 0, pMax: new Float64Array(def.cylinders), tExhC: new Float64Array(def.cylinders),
+    };
     this.dyno.pullEnd = def.governor.startRpm;
     this.reset(85);
   }
@@ -246,6 +265,7 @@ export class EngineSim {
   /** START button: crank with fuel enabled until the engine runs */
   start(): void {
     if (!this.keyOn) return;
+    if (this.damage.fx.seized) return; // broken: only "Reparieren" helps
     this.fuelEnable = true;
     if (this.rpm < 500) {
       this.starterOn = true;
@@ -360,7 +380,8 @@ export class EngineSim {
     const fmep = (f.a + f.b * this.pMaxAvg + f.c * sp + f.d * sp * sp) * coldK * 1e5;
     const vdTot = this.geo.displacement * def.cylinders;
     const omegaSign = Math.tanh(this.omega / 3);
-    const frictionTorque = ((fmep * vdTot) / (4 * Math.PI) + 2.5) * omegaSign;
+    const fx = this.damage.fx;
+    const frictionTorque = ((fmep * vdTot) / (4 * Math.PI) + 2.5 + fx.frictionNm + (fx.seized ? 450 : 0)) * omegaSign;
     this.frictionPower = frictionTorque * this.omega;
 
     // --- starter motor (via ring gear) ---
@@ -393,6 +414,7 @@ export class EngineSim {
 
     // --- turbo + thermal ---
     turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, AMB.t, this.ecu.vtgPilot);
+    thermal.extraCoolantW = rpm > 300 ? fx.coolantHeatW * Math.min(1, rpm / 2000) : 0;
     thermal.step(dt, mFuel * LHV_DIESEL, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
 
     this.time += dt;
@@ -403,6 +425,72 @@ export class EngineSim {
     const running = this.runState === 'run';
     this.learner.update(dt, running, this.rpmAvg, this.ecu.mgCommand, this.ecu.boostTargetBar, this.turbo.pIm / 1e5, this.turbo.vtg);
     this.soiSearch.update(dt, this);
+    this.updateDamage(dt, running);
+  }
+
+  private updateDamage(dt: number, running: boolean): void {
+    const x = this.dIn;
+    x.dt = dt;
+    x.rpm = this.rpmAvg;
+    x.running = running;
+    x.coolantC = this.thermal.coolant;
+    x.oilC = this.thermal.oil;
+    x.oilPressureBar = this.thermal.oilPressure;
+    x.mapBarAbs = this.turbo.pIm / 1e5;
+    x.turboRpm = this.turbo.rpm;
+    x.egtC = this.thermal.egt;
+    x.soiBtdc = this.ecu.soiBtdc;
+    x.mg = this.ecu.mgActual;
+    x.torqueNm = this.torqueDisplay;
+    for (let i = 0; i < this.cylinders.length; i++) {
+      const r = this.cylinders[i].report;
+      x.pMax[i] = running ? r.pMaxBar : 0;
+      x.tExhC[i] = running ? r.tExhK - 273.15 : this.thermal.coolant;
+    }
+    const D = this.damage;
+    const wasSeized = D.fx.seized;
+    D.update(x);
+    const fx = D.fx;
+    const clearance = this.geo.clearance;
+    for (let i = 0; i < this.cylinders.length; i++) {
+      const c = this.cylinders[i];
+      c.leak = fx.leak[i];
+      c.extraVolume = fx.clearanceAdd[i] * clearance;
+      c.burn = fx.burn[i];
+    }
+    this.turbo.damageEff = fx.turboEff;
+    this.turbo.damageFriction = fx.turboFriction;
+    if (fx.seized && !wasSeized) {
+      this.fuelEnable = false;
+      this.starterOn = false;
+    }
+    // warning lights raised by part loads (≥ 70 % → red on the related light)
+    const L = this.lights;
+    L.extra.fill(0);
+    const n = this.cylinders.length;
+    const lvl = (load: number) => (load >= 0.7 ? 2 : load >= 0.5 ? 1 : 0);
+    let piston = 0;
+    let rod = 0;
+    for (let c = 0; c < n; c++) {
+      piston = Math.max(piston, D.load[c]);
+      rod = Math.max(rod, D.load[n + c]);
+    }
+    const raise = (id: Parameters<WarningLights['indexOf']>[0], v: number) => {
+      const i = L.indexOf(id);
+      if (i >= 0 && v > L.extra[i]) L.extra[i] = v;
+    };
+    raise('EGT', lvl(piston));
+    raise('PRESS', lvl(rod));
+    raise('PRESS', lvl(D.load[2 * n + 2]));
+    raise('HOT', lvl(D.load[2 * n]));
+    raise('LIMIT', lvl(D.load[2 * n + 1]));
+    raise('BOOST', lvl(D.load[2 * n + 2]));
+  }
+
+  /** "Reparieren" */
+  repair(): void {
+    this.damage.repair();
+    this.updateDamage(0, false);
   }
 
   /** mean peak pressure / pressure rise over the last cycles (all cylinders) */
@@ -427,6 +515,8 @@ export class EngineSim {
       boostLimitBar: 2.5, boostProtect: false, egtProtect: false, injectorLimit: false, learnOn: false, learnSeconds: 0, qtProgress: -1,
       smokeK: 0, lights: new Array<number>(this.lights.ids.length).fill(0), lightFlash: new Array<number>(this.lights.ids.length).fill(0),
       lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20, damageMaxPct: 0,
+      damageLoad: new Array<number>(this.damage.parts.length).fill(0), damageStage: new Array<number>(this.damage.parts.length).fill(0),
+      seized: false, damageEnabled: true, pistonTempC: new Array<number>(n).fill(20), oilSmoke: 0, waterSmoke: 0,
     };
     const rpm = this.rpm;
     s.t = this.time;
@@ -490,6 +580,17 @@ export class EngineSim {
     s.learnSeconds = this.learner.seconds;
     s.qtProgress = this.soiSearch.progress;
     s.smokeK = this.smokeK;
+    const D = this.damage;
+    s.damageMaxPct = D.maxLoadPct;
+    for (let i = 0; i < D.parts.length; i++) {
+      s.damageLoad[i] = D.load[i];
+      s.damageStage[i] = D.stage[i];
+    }
+    for (let i = 0; i < n; i++) s.pistonTempC[i] = D.pistonTemp[i];
+    s.seized = D.fx.seized;
+    s.damageEnabled = D.enabled;
+    s.oilSmoke = D.fx.oilSmoke;
+    s.waterSmoke = D.fx.waterSmoke;
     s.ambientMbar = AMB.p / 100;
     s.ambientC = AMB.t - 273.15;
     return s;

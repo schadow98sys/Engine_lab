@@ -1,5 +1,6 @@
 import type { LogBlock } from '../sim/log-recorder';
 import type { DynoRun } from '../sim/pull-recorder';
+import type { DamageEvent } from '../sim/damage';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
@@ -23,7 +24,9 @@ export type MainToWorker =
   | { type: 'learnGet' }
   | { type: 'soiSearch' }
   | { type: 'ambient'; pMbar: number; tC: number }
-  | { type: 'damageEnabled'; on: boolean };
+  | { type: 'damageEnabled'; on: boolean }
+  | { type: 'repair' }
+  | { type: 'damageRestore'; load: number[]; stage: number[]; failureText: string };
 
 export interface SimPerf {
   /** current physics rate in Hz */
@@ -40,6 +43,7 @@ export type WorkerToMain =
   | { type: 'learnData'; tableId: string; sum: number[]; weight: number[] }
   | { type: 'soiResult'; result: SoiSearchResult; error?: string }
   | { type: 'log'; block: LogBlock }
+  | { type: 'damage'; ev: DamageEvent; logT: number }
   | { type: 'pullRun'; run: Omit<DynoRun, 'id' | 'name' | 'engineId' | 'mapName' | 'createdAt' | 'pinned'> };
 
 /** Allowed physics rates, highest first. */

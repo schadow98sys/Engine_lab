@@ -142,6 +142,11 @@ export const VW_19_TDI_PD: EngineDefinition = {
     minOnS: 0.3,
   },
 
+  damage: {
+    // inline-4: the inner cylinders sit between two hot neighbours and get a bit less coolant flow
+    cylinderHeat: [1.0, 1.02, 1.03, 0.99],
+  },
+
   turbo: {
     inertia: 2.8e-5,
     maxRpm: 215000,

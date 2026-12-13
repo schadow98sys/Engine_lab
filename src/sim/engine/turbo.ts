@@ -24,6 +24,9 @@ export class TurboSystem {
   compressorPower = 0;
   massFlowAir = 0;
   boostTargetPa = AMB.p;
+  /** damage model: turbine/compressor efficiency factor and bearing friction factor */
+  damageEff = 1;
+  damageFriction = 1;
   /** PI part of the VTG position (what the controller adds to the pre-control) */
   get vtgTrim(): number {
     return this.vtgI;
@@ -62,10 +65,11 @@ export class TurboSystem {
     const pBoost = Math.max(AMB.p * 0.97, AMB.p * pr - icLoss - 0.01e5 * (mAir / 0.13));
     this.pIm += (pBoost - this.pIm) * Math.min(1, dt / 0.05);
     const prExp = Math.pow(pr, 0.2857) - 1;
-    const tComp = tAmbient * (1 + prExp / d.compressorEff);
+    const effC = d.compressorEff * (this.damageEff < 1 ? 0.5 + 0.5 * this.damageEff : 1);
+    const tComp = tAmbient * (1 + prExp / effC);
     const tIat = tComp - d.intercoolerEff * (tComp - tAmbient);
     this.tIm += (tIat - this.tIm) * Math.min(1, dt / 2.0);
-    this.compressorPower = (mAir * CP_AIR * tAmbient * prExp) / d.compressorEff;
+    this.compressorPower = (mAir * CP_AIR * tAmbient * prExp) / effC;
 
     // --- exhaust manifold + turbine (nozzle equation) ---
     const mExh = mAir + mFuel;
@@ -76,16 +80,18 @@ export class TurboSystem {
     const pEmTarget = Math.sqrt(pOut * pOut + k * k);
     this.pEm += (pEmTarget - this.pEm) * Math.min(1, dt / 0.02);
     const prT = pOut / this.pEm;
-    const etaT = d.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm / 80000));
+    const etaT = d.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm / 80000)) * this.damageEff;
     this.turbinePower = mExh * CP_EXH * this.tEm * etaT * (1 - Math.pow(prT, 0.248));
 
     // --- shaft ---
     const omega = (this.rpm * Math.PI) / 30;
-    this.energy += (this.turbinePower - this.compressorPower - d.friction * omega * omega) * dt;
+    this.energy += (this.turbinePower - this.compressorPower - d.friction * this.damageFriction * omega * omega) * dt;
     if (this.energy < 0) this.energy = 0;
     const om = Math.sqrt((2 * this.energy) / d.inertia);
-    this.rpm = Math.min(d.maxRpm, (om * 30) / Math.PI);
-    if (this.rpm >= d.maxRpm) this.energy = 0.5 * d.inertia * ((d.maxRpm * Math.PI) / 30) ** 2;
+    // the shaft CAN overspeed (damage model); numerical cap far above the burst speed
+    const cap = d.maxRpm * 1.3;
+    this.rpm = Math.min(cap, (om * 30) / Math.PI);
+    if (this.rpm >= cap) this.energy = 0.5 * d.inertia * ((cap * Math.PI) / 30) ** 2;
 
     // --- VTG controller: feed-forward position + PI trim, exhaust back-pressure limit ---
     this.boostTargetPa = boostTargetBarAbs * 1e5;
