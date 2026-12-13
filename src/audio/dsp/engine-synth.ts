@@ -1,0 +1,458 @@
+import { AF } from '../../app/protocol';
+import type { SoundProfile } from '../../data/engines/types';
+import { Biquad, DcBlocker, DelayLine, Noise, OnePoleLP, Resonator, Smoother } from './filters';
+import { Room } from './reverb';
+
+export interface SynthEngineConfig {
+  cylinders: number;
+  /** crank angle (deg) of each cylinder's firing TDC within 720° */
+  firingOffsets: number[];
+  evoDeg: number;
+  ivcDeg: number;
+  evcDeg: number;
+  runnerLengths: number[];
+  downpipe: number;
+  midpipe: number;
+  tailpipe: number;
+  /** 'pumpe-duese' | 'common-rail-solenoid' | 'common-rail-piezo' | 'distributor-pump' */
+  injection: string;
+  turboBlades: number;
+}
+
+export type ProfileKey = keyof SoundProfile;
+export const PROFILE_KEYS: ProfileKey[] = [
+  'master', 'exhaust', 'exhaustDepth', 'exhaustResonance', 'intake', 'nail', 'pdTick',
+  'turboWhistle', 'turboWhoosh', 'mechanical', 'starter', 'reverb',
+];
+
+const MAX_CYL = 16;
+const C_HOT = 520; // m/s speed of sound in the hot manifold
+const C_COOL = 420; // m/s in the cooler tail pipe
+
+function hardnessOf(injection: string): number {
+  switch (injection) {
+    case 'pumpe-duese': return 1.3;
+    case 'distributor-pump': return 1.1;
+    case 'common-rail-solenoid': return 0.75;
+    case 'common-rail-piezo': return 0.5;
+    default: return 1;
+  }
+}
+
+/**
+ * Physically inspired engine sound synthesis. Pure TypeScript, no DOM: runs in the
+ * AudioWorklet, in unit tests and in the offline recording analysis.
+ *
+ * Signal flow: per-cylinder exhaust pulses (triggered at the real EVO crank angle)
+ * → runner waveguides → scattering junction (collector) → turbine (lowpass + reflection)
+ * → tail pipe resonance → muffler → radiation. Plus diesel knock, unit-injector ticks,
+ * valve train, intake, turbo whistle/whoosh, starter, and a dyno-cell room.
+ */
+export class EngineSynth {
+  readonly sr: number;
+  private cfg: SynthEngineConfig;
+  private hardness = 1.3;
+
+  // inputs from the simulation (latest frame + smoothed values)
+  private readonly frame = new Float32Array(AF.SIZE);
+  private readonly rpm: Smoother;
+  private readonly load: Smoother;
+  private readonly boost: Smoother;
+  private readonly turboRpm: Smoother;
+  private readonly airflow: Smoother;
+  private readonly starter: Smoother;
+  private readonly vtg: Smoother;
+  private readonly pem: Smoother;
+  private readonly fade: Smoother;
+
+  // profile gains (smoothed)
+  private readonly gains: Record<ProfileKey, Smoother>;
+  private depthApplied = -1;
+  private resonanceApplied = -1;
+
+  // crank
+  private theta = 0; // 0..720
+  private readonly prevPhi = new Float64Array(MAX_CYL);
+
+  // exhaust pulses
+  private readonly pulseA = new Float64Array(MAX_CYL);
+  private readonly pulseEr = new Float64Array(MAX_CYL);
+  private readonly pulseEd = new Float64Array(MAX_CYL);
+  private readonly pulseKr = new Float64Array(MAX_CYL);
+  private readonly pulseKd = new Float64Array(MAX_CYL);
+
+  // waveguide
+  private readonly runFwd: DelayLine[] = [];
+  private readonly runBwd: DelayLine[] = [];
+  private readonly runLen = new Float64Array(MAX_CYL);
+  private readonly runIn = new Float64Array(MAX_CYL);
+  private readonly runArr = new Float64Array(MAX_CYL);
+  private readonly runLoss: OnePoleLP[] = [];
+  private readonly downFwd: DelayLine;
+  private readonly downBwd: DelayLine;
+  private downLen = 0;
+  private readonly turbineLp: Biquad;
+  private readonly turbineReflLp: OnePoleLP;
+  private readonly pipe: DelayLine;
+  private pipeLen = 0;
+  private readonly pipeLp: OnePoleLP;
+  private pipeFb = 0;
+  private readonly mufflerLp: Biquad;
+  private readonly mufflerLp2: Biquad;
+  private readonly mufflerBody: Biquad;
+  private readonly mufflerScoop: Biquad;
+  private readonly radiationHp: Biquad;
+
+  // diesel knock (modal block resonances)
+  private readonly nailRes: Resonator[] = [];
+  private readonly nailBurstHp: Biquad;
+  private nailBurst = 0;
+  private nailBurstAmp = 0;
+  private nailExc = 0;
+
+  // unit injector tick
+  private readonly tickRes: Resonator[] = [];
+  private readonly tickBp: Biquad;
+  private tickBurst = 0;
+  private tickAmp = 0;
+  private tickExc = 0;
+
+  // valve train + belt
+  private readonly valveRes: Resonator[] = [];
+  private valveExc = 0;
+  private readonly beltBp: Biquad;
+
+  // intake + turbo
+  private readonly intakeBp: Biquad;
+  private readonly intakeLp: Biquad;
+  private readonly whooshBp1: Biquad;
+  private readonly whooshBp2: Biquad;
+  private whistlePhase = 0;
+  private readonly whistleJitter: OnePoleLP;
+  private readonly turboFreq: Smoother;
+
+  // starter
+  private starterPhase = 0;
+  private readonly starterLp: Biquad;
+  private readonly starterGear: Biquad;
+
+  private readonly noise = new Noise(12345);
+  private readonly noise2 = new Noise(777);
+  private readonly dc: DcBlocker;
+  private readonly room: Room;
+  private muted = false;
+
+  constructor(sr: number, cfg: SynthEngineConfig, profile: SoundProfile) {
+    this.sr = sr;
+    this.cfg = cfg;
+    const s = (t: number, v = 0) => new Smoother(sr, t, v);
+    this.rpm = s(0.03);
+    this.load = s(0.03);
+    this.boost = s(0.05);
+    this.turboRpm = s(0.05);
+    this.airflow = s(0.04);
+    this.starter = s(0.02);
+    this.vtg = s(0.1, 0.5);
+    this.pem = s(0.05, 1);
+    this.fade = s(0.08, 0);
+    this.turboFreq = s(0.04);
+    this.gains = {} as Record<ProfileKey, Smoother>;
+    for (const k of PROFILE_KEYS) this.gains[k] = s(0.03, profile[k]);
+
+    for (let i = 0; i < MAX_CYL; i++) {
+      this.runFwd.push(new DelayLine(0.012 * sr));
+      this.runBwd.push(new DelayLine(0.012 * sr));
+      this.runLoss.push(new OnePoleLP(sr).set(6000));
+    }
+    this.downFwd = new DelayLine(0.02 * sr);
+    this.downBwd = new DelayLine(0.02 * sr);
+    this.turbineLp = new Biquad(sr);
+    this.turbineReflLp = new OnePoleLP(sr).set(2500);
+    this.pipe = new DelayLine(0.05 * sr);
+    this.pipeLp = new OnePoleLP(sr).set(1800);
+    this.mufflerLp = new Biquad(sr);
+    this.mufflerLp2 = new Biquad(sr);
+    this.mufflerBody = new Biquad(sr);
+    this.mufflerScoop = new Biquad(sr).peaking(1100, 1.2, -4);
+    this.radiationHp = new Biquad(sr).highpass(28, 0.7);
+
+    const nailModes: [number, number][] = [[1150, 0.006], [1900, 0.005], [2850, 0.004], [4100, 0.003], [6200, 0.002]];
+    for (const [f, d] of nailModes) this.nailRes.push(new Resonator(sr).set(f, d));
+    this.nailBurstHp = new Biquad(sr).highpass(2200, 0.8);
+
+    this.tickRes.push(new Resonator(sr).set(6800, 0.0012), new Resonator(sr).set(3100, 0.0025));
+    this.tickBp = new Biquad(sr).bandpass(5000, 1.5);
+
+    this.valveRes.push(new Resonator(sr).set(2200, 0.003), new Resonator(sr).set(4800, 0.0015));
+    this.beltBp = new Biquad(sr).bandpass(1800, 4);
+
+    this.intakeBp = new Biquad(sr).bandpass(300, 1.2);
+    this.intakeLp = new Biquad(sr).lowpass(1500, 0.7);
+    this.whooshBp1 = new Biquad(sr).bandpass(1600, 0.8);
+    this.whooshBp2 = new Biquad(sr).bandpass(3500, 1.2);
+    this.whistleJitter = new OnePoleLP(sr).set(3);
+
+    this.starterLp = new Biquad(sr).lowpass(1800, 0.7);
+    this.starterGear = new Biquad(sr).bandpass(2600, 2);
+
+    this.dc = new DcBlocker(sr, 12);
+    this.room = new Room(sr);
+    this.configure(cfg);
+  }
+
+  configure(cfg: SynthEngineConfig): void {
+    this.cfg = cfg;
+    this.hardness = hardnessOf(cfg.injection);
+    for (let i = 0; i < cfg.cylinders; i++) {
+      this.runLen[i] = Math.max(2, ((cfg.runnerLengths[i] ?? 0.35) / C_HOT) * this.sr);
+    }
+    this.downLen = Math.max(2, (cfg.downpipe / C_HOT) * this.sr);
+    this.pipeLen = Math.max(2, ((2 * (cfg.midpipe + cfg.tailpipe)) / C_COOL) * this.sr);
+    this.depthApplied = -1;
+    this.resonanceApplied = -1;
+  }
+
+  setProfile(p: Partial<SoundProfile>): void {
+    for (const k of PROFILE_KEYS) {
+      const v = p[k];
+      if (typeof v === 'number' && Number.isFinite(v)) this.gains[k].target = v;
+    }
+  }
+
+  setMuted(m: boolean): void {
+    this.muted = m;
+  }
+
+  /** new simulation frame (copied, no allocation) */
+  setFrame(f: ArrayLike<number>): void {
+    const fr = this.frame;
+    const n = Math.min(fr.length, f.length);
+    for (let i = 0; i < n; i++) fr[i] = f[i];
+    this.rpm.target = fr[AF.RPM];
+    this.load.target = fr[AF.LOAD];
+    this.boost.target = Math.max(0, fr[AF.BOOST]);
+    this.turboRpm.target = fr[AF.TURBO_RPM];
+    this.airflow.target = fr[AF.AIRFLOW];
+    this.starter.target = fr[AF.STARTER];
+    this.vtg.target = fr[AF.VTG];
+    this.pem.target = fr[AF.PEM];
+  }
+
+  private updateTone(depth: number, resonance: number): void {
+    if (Math.abs(depth - this.depthApplied) > 0.002) {
+      this.depthApplied = depth;
+      const fc = 2600 - 2000 * Math.min(1, Math.max(0, depth));
+      this.mufflerLp.lowpass(fc, 0.75);
+      this.mufflerLp2.lowpass(fc * 1.6, 0.6);
+      this.mufflerBody.peaking(75, 1.0, 9 * depth);
+    }
+    if (Math.abs(resonance - this.resonanceApplied) > 0.002) {
+      this.resonanceApplied = resonance;
+      this.pipeFb = 0.15 + 0.6 * Math.min(1, Math.max(0, resonance));
+    }
+  }
+
+  /** Render n samples into left/right buffers. */
+  process(outL: Float32Array, outR: Float32Array, n: number): void {
+    const cfg = this.cfg;
+    const nc = cfg.cylinders;
+    const sr = this.sr;
+    const fr = this.frame;
+    const g = this.gains;
+    this.fade.target = this.muted ? 0 : 1;
+    this.updateTone(g.exhaustDepth.target, g.exhaustResonance.target);
+    const vtgNow = this.vtg.value;
+    this.turbineLp.lowpass(900 + 2600 * vtgNow, 0.6);
+    const reflT = 0.55 - 0.3 * vtgNow;
+    const running = fr[AF.RUNNING] > 0.5;
+    const rpmTarget = this.rpm.target;
+    const evo = cfg.evoDeg;
+    const ivc = cfg.ivcDeg;
+    const evc = cfg.evcDeg;
+    const nailDeg = 4; // combustion noise shortly after TDC
+    const tickDeg = 700; // unit-injector plunger hit ~20° BTDC
+    const scatter = 2 / (nc + 1);
+
+    for (let s = 0; s < n; s++) {
+      const rpm = this.rpm.next();
+      const load = this.load.next();
+      const boost = this.boost.next();
+      const trpm = this.turboRpm.next();
+      const air = this.airflow.next();
+      const starter = this.starter.next();
+      this.vtg.next();
+      const pem = this.pem.next();
+      const fade = this.fade.next();
+      const gMaster = g.master.next();
+      const gExh = g.exhaust.next();
+      g.exhaustDepth.next();
+      g.exhaustResonance.next();
+      const gIntake = g.intake.next();
+      const gNail = g.nail.next();
+      const gTick = g.pdTick.next();
+      const gWhistle = g.turboWhistle.next();
+      const gWhoosh = g.turboWhoosh.next();
+      const gMech = g.mechanical.next();
+      const gStarter = g.starter.next();
+      const gRev = g.reverb.next();
+
+      // --- crank angle ---
+      const dDeg = (rpm * 6) / sr;
+      let th = this.theta + dDeg;
+      if (th >= 720) th -= 720;
+      this.theta = th;
+      const spinning = rpm > 20 && rpmTarget > 5;
+
+      // --- per cylinder events ---
+      const tauD = Math.max(0.0004, 20 / Math.max(60, rpm * 6)) * sr;
+      for (let c = 0; c < nc; c++) {
+        let phi = th - cfg.firingOffsets[c];
+        if (phi < 0) phi += 720;
+        const prev = this.prevPhi[c];
+        this.prevPhi[c] = phi;
+        if (!spinning) continue;
+        if (crossed(prev, phi, evo)) {
+          const pEvo = fr[AF.PEVO + c];
+          const drive = Math.max(0.05, pEvo - 0.8 * pem);
+          const amp = Math.pow(drive, 0.8) * (running ? 1 : 0.6) * (0.97 + 0.06 * this.noise2.next());
+          this.pulseA[c] = amp;
+          this.pulseEr[c] = 1;
+          this.pulseEd[c] = 1;
+          this.pulseKr[c] = Math.exp(-1 / (0.00012 * sr));
+          this.pulseKd[c] = Math.exp(-1 / tauD);
+        }
+        if (running && fr[AF.MG] > 0.3 && fr[AF.MISFIRE + c] < 0.5 && crossed(prev, phi, nailDeg)) {
+          const rate = fr[AF.COMB_RATE + c];
+          const x = Math.max(0, (rate - 1.0) / 6);
+          const a = this.hardness * Math.pow(Math.min(x, 1.6), 0.6) * (0.85 + 0.3 * Math.abs(this.noise2.next()));
+          this.nailExc += a;
+          this.nailBurst = 0.001 * sr;
+          this.nailBurstAmp = a * 0.5;
+        }
+        if (this.hardness > 1.2 && crossed(prev, phi, tickDeg)) {
+          const a = (0.5 + 0.5 * Math.min(1, fr[AF.MG] / 40)) * (0.6 + 0.4 * Math.min(1, rpm / 3000));
+          this.tickExc += a;
+          this.tickBurst = 0.0004 * sr;
+          this.tickAmp = a;
+        }
+        if (crossed(prev, phi, ivc) || crossed(prev, phi, evc)) this.valveExc += 0.3 + Math.min(1, rpm / 5000);
+      }
+
+      // --- exhaust pulses into runners ---
+      let toJunction = 0;
+      for (let c = 0; c < nc; c++) {
+        let p = 0;
+        if (this.pulseA[c] > 0) {
+          p = this.pulseA[c] * (1 - this.pulseEr[c]) * this.pulseEd[c];
+          this.pulseEr[c] *= this.pulseKr[c];
+          this.pulseEd[c] *= this.pulseKd[c];
+          if (this.pulseEd[c] < 1e-4) this.pulseA[c] = 0;
+        }
+        this.runIn[c] = p;
+        const arr = this.runFwd[c].read(this.runLen[c]) * 0.98;
+        this.runArr[c] = arr;
+        toJunction += arr;
+      }
+      const fromDown = this.downBwd.read(this.downLen) * 0.97;
+      const pJ = scatter * (toJunction + fromDown);
+      for (let c = 0; c < nc; c++) {
+        this.runBwd[c].push(pJ - this.runArr[c]);
+        const back = this.runLoss[c].process(this.runBwd[c].read(this.runLen[c]));
+        this.runFwd[c].push(this.runIn[c] + 0.55 * back);
+      }
+      this.downFwd.push(pJ - fromDown);
+      const atTurbine = this.downFwd.read(this.downLen);
+      this.downBwd.push(this.turbineReflLp.process(atTurbine) * reflT);
+      const transmitted = this.turbineLp.process(atTurbine * (1 - reflT));
+      // tail pipe standing waves
+      const fb = this.pipeLp.process(this.pipe.read(this.pipeLen));
+      const pipeOut = transmitted - this.pipeFb * fb;
+      this.pipe.push(pipeOut);
+      let exh = this.mufflerLp.process(pipeOut);
+      exh = this.mufflerLp2.process(exh);
+      exh = this.mufflerBody.process(exh);
+      exh = this.mufflerScoop.process(exh);
+      exh = this.radiationHp.process(exh) * 1.0;
+
+      // --- diesel knock ---
+      let nailIn = this.nailExc;
+      this.nailExc = 0;
+      let nail = 0;
+      for (let i = 0; i < this.nailRes.length; i++) nail += this.nailRes[i].process(nailIn * (1 - i * 0.12));
+      if (this.nailBurst > 0) {
+        this.nailBurst--;
+        nailIn = this.noise.next() * this.nailBurstAmp;
+      } else nailIn = 0;
+      nail = (nail * 0.35 + this.nailBurstHp.process(nailIn) * 0.6) * 0.45;
+
+      // --- unit injector tick ---
+      let tick = this.tickRes[0].process(this.tickExc) * 0.6 + this.tickRes[1].process(this.tickExc) * 0.4;
+      this.tickExc = 0;
+      if (this.tickBurst > 0) {
+        this.tickBurst--;
+        tick += this.tickBp.process(this.noise.next() * this.tickAmp) * 0.8;
+      } else tick += this.tickBp.process(0) * 0.8;
+      tick *= 0.5;
+
+      // --- valve train + belt ---
+      let mech = (this.valveRes[0].process(this.valveExc) + this.valveRes[1].process(this.valveExc) * 0.6) * 0.05;
+      this.valveExc = 0;
+      mech += this.beltBp.process(this.noise.next()) * 0.05 * Math.min(1.2, rpm / 4000);
+
+      // --- intake + turbo ---
+      const firePhase = ((th * nc) / 720) % 1;
+      const am = 0.55 + 0.45 * Math.cos(2 * Math.PI * firePhase);
+      const airN = air / 0.13;
+      const intake = this.intakeLp.process(this.intakeBp.process(this.noise.next())) * am * Math.pow(Math.max(0, airN), 0.7) * 0.9;
+
+      const nRel = trpm / 170000;
+      const jitter = this.whistleJitter.process(this.noise2.next()) * 0.004;
+      this.turboFreq.target = (trpm / 60) * cfg.turboBlades;
+      const fw = this.turboFreq.next() * (1 + jitter);
+      this.whistlePhase += fw / sr;
+      if (this.whistlePhase >= 1) this.whistlePhase -= 1;
+      const fadeHi = fw > 16000 ? Math.max(0, 1 - (fw - 16000) / 3000) : 1;
+      const wp = 2 * Math.PI * this.whistlePhase;
+      const whistle = (Math.sin(wp) + 0.25 * Math.sin(2 * wp)) * nRel * nRel * (0.35 + 0.65 * load) * fadeHi * 0.05;
+      const wn = this.noise.next();
+      const whoosh = (this.whooshBp1.process(wn) + 0.6 * this.whooshBp2.process(wn)) *
+        (0.35 * Math.max(0, airN) * (0.3 + boost) + 0.25 * boost * Math.max(0, 1 - load)) * 0.8;
+
+      // --- starter ---
+      let st = 0;
+      if (starter > 0.001) {
+        const f0 = Math.max(10, (rpm * 12) / 60) * 8;
+        this.starterPhase += f0 / sr;
+        if (this.starterPhase >= 1) this.starterPhase -= 1;
+        const saw = 2 * this.starterPhase - 1;
+        const comp = 0.6 + 0.4 * Math.cos((th * 2 * Math.PI * nc) / 720);
+        st = (this.starterLp.process(saw) * 0.25 + this.starterGear.process(this.noise.next()) * 0.3) * starter * comp;
+      } else {
+        this.starterLp.process(0);
+        this.starterGear.process(0);
+      }
+
+      // --- mix ---
+      let dry = exh * gExh + nail * gNail + tick * gTick + mech * gMech + intake * gIntake +
+        whistle * gWhistle + whoosh * gWhoosh + st * gStarter;
+      dry = this.dc.process(dry);
+      this.room.process(dry * 0.25);
+      const m = gMaster * fade;
+      outL[s] = softClip((dry + this.room.outL * gRev) * m);
+      outR[s] = softClip((dry + this.room.outR * gRev) * m);
+    }
+  }
+}
+
+/** did the angle move from prev to phi (deg, wrapping at 720) across a? */
+function crossed(prev: number, phi: number, a: number): boolean {
+  return phi < prev ? prev < a || phi >= a : prev < a && phi >= a;
+}
+
+/** smooth limiter: linear below 0.6, approaches ±1 */
+function softClip(x: number): number {
+  const a = Math.abs(x);
+  if (a <= 0.6) return x;
+  const y = 0.6 + 0.4 * Math.tanh((a - 0.6) / 0.4);
+  return x < 0 ? -y : y;
+}

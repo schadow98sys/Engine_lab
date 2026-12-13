@@ -1,0 +1,62 @@
+import '@fontsource/inter/400.css';
+import '@fontsource/inter/500.css';
+import '@fontsource/inter/600.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/600.css';
+import '@fontsource/jetbrains-mono/700.css';
+import './styles/app.css';
+import { AppController } from './app/controller';
+import { VW_19_TDI_PD } from './data/engines/vw-19-tdi-pd';
+import { DynoScreen } from './ui/screens/dyno';
+import { SettingsScreen } from './ui/screens/settings';
+import { Shell } from './ui/shell';
+
+const app = new AppController(VW_19_TDI_PD);
+const shell = new Shell(app);
+const dyno = new DynoScreen(app);
+const settings = new SettingsScreen(app);
+shell.main.append(dyno.root, settings.root);
+document.getElementById('app')!.append(shell.root);
+
+function syncScreens(): void {
+  dyno.root.classList.toggle('active', app.screen === 'dyno');
+  settings.root.classList.toggle('active', app.screen === 'settings');
+}
+app.onChange(syncScreens);
+syncScreens();
+
+// first touch anywhere unlocks audio (iOS policy)
+window.addEventListener('pointerdown', () => app.ensureAudio(), { once: true, capture: true });
+
+// keyboard shortcuts for desktop
+window.addEventListener('keydown', (ev) => {
+  if (ev.target instanceof HTMLInputElement || ev.target instanceof HTMLSelectElement) return;
+  if (ev.key === 'k') app.toggleKey();
+  else if (ev.key === 's') app.startStop();
+  else if (ev.key === 'ArrowUp') app.setPedal(app.pedal + 10);
+  else if (ev.key === 'ArrowDown') app.setPedal(app.pedal - 10);
+  else if (ev.key === ' ') {
+    ev.preventDefault();
+    app.setPedal(app.pedal > 0 ? 0 : 100);
+  }
+});
+
+function frame(now: number): void {
+  const s = app.snap;
+  if (s) {
+    shell.update(s);
+    dyno.update(s, now, app.screen === 'dyno');
+  }
+  settings.update(now);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// test hooks (used by the Playwright checks; harmless in production)
+Object.assign(window, {
+  __engineLab: {
+    glbSelfTest: async () => (await import('./render/glb-selftest')).glbSelfTest(VW_19_TDI_PD),
+    snapshot: () => app.snap,
+    perf: () => app.perf,
+  },
+});

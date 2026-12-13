@@ -1,0 +1,34 @@
+// quick screenshot helper: node scripts/shot.cjs <outdir> [scenario]
+const { chromium } = require('playwright');
+(async () => {
+  const out = process.argv[2] || '/tmp/shots';
+  require('fs').mkdirSync(out, { recursive: true });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || '/opt/pw-browsers/chromium', args: ['--autoplay-policy=no-user-gesture-required', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const page = await browser.newPage({ viewport: { width: 844, height: 390 }, deviceScaleFactor: Number(process.env.DSF || 1) });
+  const logs = [];
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') logs.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => logs.push(`pageerror: ${e.message}`));
+  await page.goto('http://localhost:4173/');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${out}/01-off.png` });
+  await page.click('.key-btn');
+  await page.waitForTimeout(300);
+  await page.click('.start-btn');
+  await page.waitForTimeout(3500);
+  await page.screenshot({ path: `${out}/02-idle.png` });
+  await page.click('.seg button:nth-child(2)');
+  await page.click('.quick button:nth-child(3)');
+  await page.waitForTimeout(5000);
+  await page.screenshot({ path: `${out}/03-hold-wot.png` });
+  await page.click('.pill-btn:has-text("X-ray")');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${out}/04-xray.png` });
+  await page.click('.pill-btn:has-text("X-ray")');
+  await page.click('.nav-item[data-screen="settings"]');
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${out}/05-settings.png` });
+  const info = await page.evaluate(() => ({ run: document.querySelector('.run')?.textContent }));
+  console.log(JSON.stringify(info));
+  console.log(logs.join('\n') || 'no console errors');
+  await browser.close();
+})();
