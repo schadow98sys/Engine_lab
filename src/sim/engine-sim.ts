@@ -1,0 +1,376 @@
+import type { EngineDefinition } from '../data/engines/types';
+import { LHV_DIESEL, P_AMB, PS_PER_W, R_AIR, T_AMB } from './constants';
+import { Dyno, type DynoMode } from './dyno';
+import { DieselEcu, type FuelLimiter } from './ecu/diesel-ecu';
+import { Cylinder, type CylinderContext } from './engine/cylinder';
+import { CrankGeometry } from './engine/geometry';
+import { ThermalModel } from './engine/thermal';
+import { TurboSystem } from './engine/turbo';
+import { lookup2D } from './table';
+
+export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
+
+export interface SimSnapshot {
+  t: number;
+  /** averaged crank speed */
+  rpm: number;
+  /** instantaneous crank speed (includes firing ripple) */
+  rpmInstant: number;
+  crankDeg: number;
+  runState: RunState;
+  keyOn: boolean;
+  glowRemaining: number;
+  torqueNm: number;
+  powerPs: number;
+  mapBarAbs: number;
+  boostBar: number;
+  boostTargetBar: number;
+  lambda: number;
+  lambdaMin: number;
+  soiBtdc: number;
+  mg: number;
+  injPressureBar: number;
+  egtC: number;
+  iatC: number;
+  coolantC: number;
+  oilC: number;
+  oilPressureBar: number;
+  turboRpm: number;
+  vtgPos: number;
+  pedal: number;
+  pedalEffective: number;
+  limiter: FuelLimiter;
+  governorActive: boolean;
+  dynoMode: DynoMode;
+  dynoTargetRpm: number;
+  pullRpm: number;
+  pullFinished: boolean;
+  brakeTorqueNm: number;
+  /** per cylinder: last combustion rate (bar/°) and EVO pressure (bar), misfire 0/1 */
+  combRate: number[];
+  pEvo: number[];
+  misfire: number[];
+  /** 0..1 fuel load relative to torque limit */
+  load: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Complete engine + dyno simulation, crank-angle resolved, fixed time step.
+ * Plain TypeScript without DOM access: runs in the worker, in tests and in the
+ * recording analysis (offline).
+ */
+export class EngineSim {
+  readonly def: EngineDefinition;
+  readonly geo: CrankGeometry;
+  readonly cylinders: Cylinder[];
+  readonly ecu: DieselEcu;
+  readonly turbo: TurboSystem;
+  readonly thermal: ThermalModel;
+  readonly dyno = new Dyno();
+  private readonly rng: () => number;
+  private readonly ctx: CylinderContext;
+  private readonly totalInertia: number;
+  private readonly maxMg: number;
+
+  time = 0;
+  /** crank angle 0..720 (deg) */
+  crank = 0;
+  omega = 0;
+  keyOn = false;
+  fuelEnable = false;
+  starterOn = false;
+  private starterTime = 0;
+  glowRemaining = 0;
+  pedal = 0;
+  ambientC = T_AMB - 273.15;
+
+  // cycle-averaged outputs
+  private cycleTorqueAcc = 0;
+  private cycleDegAcc = 0;
+  torqueCycle = 0;
+  torqueDisplay = 0;
+  /** crank speed low-passed over ~1 cycle (display + governor-like consumers) */
+  rpmAvg = 0;
+  private pMaxAvg = 50;
+  private tExhAvg = T_AMB;
+  private lambdaAvg = 99;
+  private injPressure = 0;
+  private frictionPower = 0;
+
+  constructor(def: EngineDefinition, seed = 1) {
+    this.def = def;
+    this.geo = new CrankGeometry(def);
+    this.rng = mulberry32(seed);
+    const n = def.cylinders;
+    const spacing = 720 / n;
+    // fixed injector tolerances, ±1.5 %, deterministic per engine
+    const trims = [1.006, 0.992, 1.012, 0.99, 1.0, 1.0, 1.0, 1.0];
+    this.cylinders = [];
+    for (let c = 1; c <= n; c++) {
+      const order = def.firingOrder.indexOf(c);
+      this.cylinders.push(new Cylinder(def, this.geo, c - 1, order * spacing, trims[(c - 1) % trims.length]));
+    }
+    this.ecu = new DieselEcu(def);
+    this.turbo = new TurboSystem(def);
+    this.thermal = new ThermalModel(def);
+    this.totalInertia = def.inertia + this.dyno.inertia;
+    this.maxMg = Math.max(...def.ecu.torqueLimitMg.v);
+    this.ctx = {
+      rpm: 0, pIm: P_AMB, tIm: T_AMB, pEm: P_AMB, ve: 0.9, mgCommand: 0, soiBtdc: 0,
+      wallTempK: 400, misfireTempK: 700, noise: 0,
+    };
+    this.dyno.pullEnd = def.governor.startRpm;
+    this.reset(85);
+  }
+
+  /** Reset to engine stopped with the given coolant/oil temperature (°C). */
+  reset(engineTempC: number): void {
+    this.time = 0;
+    this.crank = 0;
+    this.omega = 0;
+    this.fuelEnable = false;
+    this.starterOn = false;
+    this.keyOn = false;
+    this.glowRemaining = 0;
+    this.thermal.reset(engineTempC);
+    this.turbo.reset(T_AMB);
+    this.ecu.reset();
+    this.torqueCycle = 0;
+    this.torqueDisplay = 0;
+    this.rpmAvg = 0;
+    this.tExhAvg = T_AMB;
+    this.lambdaAvg = 99;
+    for (const c of this.cylinders) {
+      c.p = P_AMB;
+      c.closed = false;
+      c.hasReport = false;
+    }
+  }
+
+  get rpm(): number {
+    return (this.omega * 30) / Math.PI;
+  }
+
+  setKey(on: boolean): void {
+    if (on === this.keyOn) return;
+    this.keyOn = on;
+    if (on) {
+      this.glowRemaining = this.ecu.glowTimeFor(this.thermal.coolant);
+    } else {
+      this.fuelEnable = false;
+      this.starterOn = false;
+      this.glowRemaining = 0;
+    }
+  }
+
+  /** START button: crank with fuel enabled until the engine runs */
+  start(): void {
+    if (!this.keyOn) return;
+    this.fuelEnable = true;
+    if (this.rpm < 500) {
+      this.starterOn = true;
+      this.starterTime = 0;
+    }
+  }
+
+  stop(): void {
+    this.fuelEnable = false;
+    this.starterOn = false;
+  }
+
+  setPedal(pct: number): void {
+    this.pedal = Math.min(100, Math.max(0, pct));
+  }
+
+  setDynoMode(mode: DynoMode): void {
+    this.dyno.setMode(mode, this.rpm, this.def.governor.startRpm);
+  }
+
+  setDynoTarget(rpm: number): void {
+    this.dyno.targetRpm = Math.min(this.def.governor.endRpm, Math.max(800, rpm));
+  }
+
+  get runState(): RunState {
+    if (!this.keyOn) return 'off';
+    if (this.starterOn) return 'crank';
+    if (this.fuelEnable && this.rpm > 400) return 'run';
+    if (this.glowRemaining > 0) return 'glow';
+    return 'ready';
+  }
+
+  step(dt: number): void {
+    const def = this.def;
+    const rpm = this.rpm;
+    const turbo = this.turbo;
+    const thermal = this.thermal;
+    const pedalEff = this.dyno.pullActive ? 100 : this.pedal;
+
+    // --- glow + starter ---
+    if (this.glowRemaining > 0) this.glowRemaining = Math.max(0, this.glowRemaining - dt);
+    if (this.starterOn) {
+      this.starterTime += dt;
+      if (rpm > 650 || this.starterTime > 8 || !this.keyOn) this.starterOn = false;
+    }
+    const cranking = this.starterOn;
+
+    // --- air estimate for ECU + flows ---
+    const ve = lookup2D(def.ecu.ve, rpm, turbo.pIm / 1e5);
+    const airKgPerCyl = (ve * turbo.pIm * this.geo.displacement) / (R_AIR * turbo.tIm);
+    this.ecu.step(dt, {
+      rpm, pedal: pedalEff, coolantC: thermal.coolant, airMgPerCyl: airKgPerCyl * 1e6,
+      fuelEnable: this.fuelEnable && this.keyOn, cranking,
+    });
+    const cycles = rpm / 120; // per second per cylinder
+    const mAir = airKgPerCyl * def.cylinders * cycles;
+    const mFuel = this.ecu.mgCommand * 1e-6 * def.cylinders * cycles;
+
+    // --- cylinders ---
+    const ctx = this.ctx;
+    ctx.rpm = rpm;
+    ctx.pIm = turbo.pIm;
+    ctx.tIm = turbo.tIm;
+    ctx.pEm = turbo.pEm;
+    ctx.ve = ve;
+    ctx.mgCommand = this.ecu.mgCommand;
+    ctx.soiBtdc = this.ecu.soiBtdc;
+    ctx.wallTempK = thermal.coolant + 273.15 + (rpm > 300 ? 110 : 40);
+    ctx.misfireTempK = this.glowRemaining > 0 || (cranking && thermal.coolant < 40) ? 650 : 700;
+    ctx.noise = this.rng() * 2 - 1;
+
+    const dDeg = (this.omega * dt * 180) / Math.PI;
+    const oldCrank = this.crank;
+    let newCrank = oldCrank + dDeg;
+    if (newCrank >= 720) newCrank -= 720;
+    let gasTorque = 0;
+    for (let i = 0; i < this.cylinders.length; i++) {
+      const c = this.cylinders[i];
+      const a = c.localPhi(oldCrank);
+      const b = c.localPhi(newCrank);
+      if (dDeg > 0) c.step(a, b, dt, ctx);
+      gasTorque += c.torque(b);
+      if (c.hasReport) {
+        c.hasReport = false;
+        const r = c.report;
+        this.pMaxAvg += (r.pMaxBar - this.pMaxAvg) * 0.25;
+        this.tExhAvg += (r.tExhK - this.tExhAvg) * 0.25;
+        this.lambdaAvg += ((r.mg > 0.1 ? r.lambda : 99) - this.lambdaAvg) * 0.35;
+        if (r.mg <= 0.1) this.lambdaAvg = 99;
+        this.injPressure = r.injPressureBar;
+      }
+    }
+    if (rpm < 30) {
+      this.tExhAvg += (thermal.coolant + 273.15 - this.tExhAvg) * Math.min(1, dt / 3);
+    }
+
+    // --- friction (Chen-Flynn FMEP), cold oil factor ---
+    const f = def.friction;
+    const sp = 2 * def.stroke * (rpm / 60);
+    const coldK = 1 + (f.coldFactor - 1) * Math.min(1, Math.max(0, (90 - thermal.oil) / 90));
+    const fmep = (f.a + f.b * this.pMaxAvg + f.c * sp + f.d * sp * sp) * coldK * 1e5;
+    const vdTot = this.geo.displacement * def.cylinders;
+    const omegaSign = Math.tanh(this.omega / 3);
+    const frictionTorque = ((fmep * vdTot) / (4 * Math.PI) + 2.5) * omegaSign;
+    this.frictionPower = frictionTorque * this.omega;
+
+    // --- starter motor (via ring gear) ---
+    const starterTorque = cranking ? Math.max(0, 280 * (1 - rpm / 400)) : 0;
+
+    // --- dyno ---
+    this.dyno.step(dt, rpm, this.fuelEnable && rpm > 400);
+
+    // --- crank dynamics ---
+    const net = gasTorque - frictionTorque + starterTorque - this.dyno.brakeTorque;
+    this.omega += (net / this.totalInertia) * dt;
+    if (this.omega < 0) this.omega = 0;
+    this.crank = newCrank;
+
+    // cycle-averaged brake torque of the engine (what the dyno would measure in steady state)
+    this.cycleTorqueAcc += (gasTorque - frictionTorque) * dDeg;
+    this.cycleDegAcc += dDeg;
+    if (this.cycleDegAcc >= 720) {
+      this.torqueCycle = this.cycleTorqueAcc / this.cycleDegAcc;
+      this.cycleTorqueAcc = 0;
+      this.cycleDegAcc = 0;
+    }
+    if (rpm < 100) {
+      this.torqueCycle = 0;
+      this.cycleTorqueAcc = 0;
+      this.cycleDegAcc = 0;
+    }
+    this.torqueDisplay += (this.torqueCycle - this.torqueDisplay) * Math.min(1, dt / 0.15);
+    this.rpmAvg += (this.rpm - this.rpmAvg) * Math.min(1, dt / 0.06);
+
+    // --- turbo + thermal ---
+    turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, T_AMB, rpm);
+    thermal.step(dt, mFuel * LHV_DIESEL, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
+
+    this.time += dt;
+  }
+
+  snapshot(out?: SimSnapshot): SimSnapshot {
+    const n = this.cylinders.length;
+    const s: SimSnapshot = out ?? {
+      t: 0, rpm: 0, rpmInstant: 0, crankDeg: 0, runState: 'off', keyOn: false, glowRemaining: 0, torqueNm: 0, powerPs: 0,
+      mapBarAbs: 1, boostBar: 0, boostTargetBar: 1, lambda: 99, lambdaMin: 1.2, soiBtdc: 0, mg: 0,
+      injPressureBar: 0, egtC: 20, iatC: 20, coolantC: 20, oilC: 20, oilPressureBar: 0, turboRpm: 0, vtgPos: 0,
+      pedal: 0, pedalEffective: 0, limiter: 'off', governorActive: false, dynoMode: 'free', dynoTargetRpm: 2000,
+      pullRpm: 0, pullFinished: false, brakeTorqueNm: 0,
+      combRate: new Array<number>(n).fill(0), pEvo: new Array<number>(n).fill(1), misfire: new Array<number>(n).fill(0), load: 0,
+    };
+    const rpm = this.rpm;
+    s.t = this.time;
+    s.rpm = this.rpmAvg;
+    s.rpmInstant = rpm;
+    s.crankDeg = this.crank;
+    s.runState = this.runState;
+    s.keyOn = this.keyOn;
+    s.glowRemaining = this.glowRemaining;
+    const tq = rpm > 100 ? this.torqueDisplay : 0;
+    s.torqueNm = tq;
+    s.powerPs = Math.max(0, tq * this.omega * PS_PER_W);
+    s.mapBarAbs = this.turbo.pIm / 1e5;
+    s.boostBar = (this.turbo.pIm - P_AMB) / 1e5;
+    s.boostTargetBar = this.ecu.boostTargetBar - P_AMB / 1e5;
+    s.lambda = this.lambdaAvg;
+    s.lambdaMin = this.ecu.smokeLambdaMin;
+    s.soiBtdc = this.ecu.soiBtdc;
+    s.mg = this.ecu.mgCommand;
+    s.injPressureBar = this.ecu.mgCommand > 0 ? this.injPressure : 0;
+    s.egtC = this.thermal.egt;
+    s.iatC = this.turbo.tIm - 273.15;
+    s.coolantC = this.thermal.coolant;
+    s.oilC = this.thermal.oil;
+    s.oilPressureBar = this.thermal.oilPressure;
+    s.turboRpm = this.turbo.rpm;
+    s.vtgPos = this.turbo.vtg;
+    s.pedal = this.pedal;
+    s.pedalEffective = this.dyno.pullActive ? 100 : this.pedal;
+    s.limiter = this.ecu.limiter;
+    s.governorActive = this.ecu.governorActive;
+    s.dynoMode = this.dyno.mode;
+    s.dynoTargetRpm = this.dyno.targetRpm;
+    s.pullRpm = this.dyno.pullRpm;
+    s.pullFinished = this.dyno.pullFinished;
+    this.dyno.pullFinished = false;
+    s.brakeTorqueNm = this.dyno.brakeTorque;
+    for (let i = 0; i < n; i++) {
+      const r = this.cylinders[i].report;
+      s.combRate[i] = r.combustionRateMax;
+      s.pEvo[i] = r.pEvoBar;
+      s.misfire[i] = r.misfire ? 1 : 0;
+    }
+    s.load = Math.min(1, this.ecu.mgCommand / this.maxMg);
+    return s;
+  }
+}
