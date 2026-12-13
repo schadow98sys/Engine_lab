@@ -1,6 +1,6 @@
 # Plan Phase 3 – Dyno-Sheet, Logs, Warnleuchten, Schadensmodell
 
-Status: **Entwurf, wartet auf Florians OK** (kein Code vor dem OK).
+Status: **OK von Florian (13.12.)**, Antworten in §9.
 
 Grundlage: SPEC.md (Screens 3 + 4, "Umsetzung in Phasen" Nr. 3), Florians Auftrag vom 13.12. (Punkte 1–6),
 Referenzen `reference/ref-844x390-dyno.png` (Dyno-Sheet) und `reference/ref-844x390-logs.png` (Data log).
@@ -223,3 +223,15 @@ Popup nach Schaden Stufe 1 und nach Ausfall:
 8. **Rauch im 3D** (schwarz/blau/weiß) – willst du das?
 9. **Totalausfall** (Pleuel gerissen, Lagerfresser): Motor springt erst nach "Reparieren" wieder an – ok?
 10. **Trübung** als k-Wert in m⁻¹ (wie bei der AU) – passt das als "Rauchwert"?
+
+## 9. Antworten Florian (2026-12-13)
+1. Getriebe + Rolle → eigene Phase 3b: ja.
+2. Diesel-Leuchten GLOW, SMOKE, EGT, BOOST, PRESS, HOT, LIMIT: ja.
+3. Korrekturnormen + Umgebung in Settings: ja, Standard EWG 80/1269.
+4. Schaden bleibt nach Neuladen bis Reparieren: ja.
+5. "Auch in Sandbox Schaden" – genaue Bedeutung des Schalters per Entscheidungskarte nachgefragt; bis dahin: Schalter "Schäden an/aus", Standard an.
+6. CSV: Semikolon + Dezimalkomma (deutsches Excel).
+7. Log-Länge 10 min / max. 20 gespeicherte Logs: ja.
+8. Rauch im 3D: ja.
+9. Totalausfall → Start erst nach Reparieren: ja.
+10. Trübung k-Wert m⁻¹: ja.
