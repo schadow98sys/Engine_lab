@@ -14,6 +14,8 @@ import { buildProceduralEngine } from './procedural-engine';
 import { RiggedEngineVisual } from './rig';
 import { GLB_NODE_NAMES } from './engine-visual';
 import { Smoke, type SmokeInput } from './smoke';
+import { RollerRig } from './roller-rig';
+import { damageParts } from '../sim/damage';
 
 /** per-frame state besides crank angle (one object, reused by the caller) */
 export interface SceneState {
@@ -22,6 +24,10 @@ export interface SceneState {
   smoke: SmokeInput;
   damageLoad: ArrayLike<number>;
   damageStage: ArrayLike<number>;
+  /** Phase 3b: roller dyno shown instead of the eddy-current brake */
+  roller: boolean;
+  /** wheel speed (rad/s) */
+  wheelOmega: number;
 }
 
 /** joint downpipe → extraction hose: what the extraction does not catch escapes here */
@@ -63,6 +69,12 @@ export class DynoScene {
   private readonly controls: OrbitControls;
   private engine: EngineVisual;
   private readonly shaft: THREE.Object3D;
+  /** eddy-current brake + cardan shaft (engine dyno) */
+  private readonly absorber = new THREE.Group();
+  private readonly rollerRig: RollerRig | null;
+  private readonly iGearbox: number;
+  private readonly iClutch: number;
+  private lastRoller: boolean | null = null;
   private leftInset = 0;
   private width = 1;
   private height = 1;
@@ -131,7 +143,17 @@ export class DynoScene {
     this.buildStand();
     this.shaft = this.buildDyno();
     mergeStatic(this.shaft);
-    mergeStatic(this.scene, (o) => o === this.shaft);
+    mergeStatic(this.absorber, (o) => o === this.shaft);
+    this.scene.add(this.absorber);
+    this.rollerRig = def.drivetrain ? new RollerRig(def.drivetrain, FLOOR_Y) : null;
+    if (this.rollerRig) {
+      this.rollerRig.object.visible = false;
+      this.scene.add(this.rollerRig.object);
+    }
+    const parts = damageParts(def);
+    this.iGearbox = parts.findIndex((p) => p.kind === 'gearbox');
+    this.iClutch = parts.findIndex((p) => p.kind === 'clutch');
+    mergeStatic(this.scene, (o) => o === this.absorber || o === this.rollerRig?.object);
     this.engine = new RiggedEngineVisual(buildProceduralEngine(def), def);
     this.scene.add(this.engine.object);
     this.smoke = new Smoke(EXHAUST_OUT, new THREE.Vector3(-0.3, 0.35, -0.18));
@@ -287,7 +309,7 @@ export class DynoScene {
     const hose = new THREE.MeshStandardMaterial({ color: 0x101113, roughness: 0.9 });
     g.add(mesh(tube([[dx - 0.1, -0.2, -0.22], [dx - 0.1, -0.35, -0.35], [dx - 0.3, FLOOR_Y + 0.02, -0.6]], 0.016), hose));
     g.add(mesh(tube([[dx + 0.05, -0.22, -0.22], [dx + 0.05, -0.36, -0.38], [dx - 0.1, FLOOR_Y + 0.02, -0.7]], 0.016), hose));
-    this.scene.add(g);
+    this.absorber.add(g);
 
     // rotating cardan shaft: tube + two universal joints + guard
     const shaft = new THREE.Group();
@@ -306,7 +328,7 @@ export class DynoScene {
       return { p: [len / 2 + 0.01, Math.cos(a) * 0.035, Math.sin(a) * 0.035] as V3 };
     })));
     shaft.position.set(-0.56, 0, 0);
-    this.scene.add(shaft);
+    this.absorber.add(shaft);
     // perforated shaft guard (half shell, translucent)
     // shaft guard: yellow half shell over the top with end rings
     const guardMat = new THREE.MeshStandardMaterial({ color: 0xd9a821, metalness: 0.2, roughness: 0.55, side: THREE.DoubleSide });
@@ -314,13 +336,13 @@ export class DynoScene {
     guard.rotation.z = Math.PI / 2;
     guard.position.set(-0.56, 0, 0);
     guard.castShadow = true;
-    this.scene.add(guard);
+    this.absorber.add(guard);
     for (const x of [-0.56 - (len - 0.12) / 2, -0.56 + (len - 0.12) / 2]) {
       const ringGeo = new THREE.TorusGeometry(0.085, 0.006, 8, 32, Math.PI);
       ringGeo.rotateY(Math.PI / 2);
-      this.scene.add(mesh(ringGeo, guardMat, [x, 0, 0]));
+      this.absorber.add(mesh(ringGeo, guardMat, [x, 0, 0]));
     }
-    this.scene.add(mesh(rbox(0.03, 0.2, 0.03, 0.006, 2), dark, [-0.56, -0.18, -0.1]));
+    this.absorber.add(mesh(rbox(0.03, 0.2, 0.03, 0.006, 2), dark, [-0.56, -0.18, -0.1]));
     return shaft;
   }
 
@@ -379,6 +401,19 @@ export class DynoScene {
     this.engine.setDamage?.(st.damageLoad, st.damageStage, this.time);
     this.smoke.update(dt, st.smoke);
     this.shaft.rotation.x = (crankDeg * Math.PI) / 180;
+    const rig = this.rollerRig;
+    const roller = !!rig && st.roller;
+    if (roller !== this.lastRoller) {
+      this.lastRoller = roller;
+      this.absorber.visible = !roller;
+      if (rig) rig.object.visible = roller;
+      this.shadowsDirty = true;
+    }
+    if (rig && roller) {
+      rig.update(dt, st.wheelOmega);
+      if (this.iGearbox >= 0) rig.setDamage(0, st.damageLoad[this.iGearbox] ?? 0, st.damageStage[this.iGearbox] ?? 0, this.time);
+      if (this.iClutch >= 0) rig.setDamage(1, st.damageLoad[this.iClutch] ?? 0, st.damageStage[this.iClutch] ?? 0, this.time);
+    }
     // shadows come from the static shell (moving internals sit inside it): bake them once,
     // refresh only when the model or the X-ray state changes – saves a full shadow pass per frame
     if (xray !== this.lastXray) {

@@ -105,7 +105,7 @@ export class AppController {
     this.audio = new AudioEngine(def, def.sound);
     this.worker = new SimWorker();
     this.maps = new MapManager(def, (m) => this.send(m));
-    this.logChannels = channelsFor(def.fuel);
+    this.logChannels = channelsFor(def.fuel, !!def.drivetrain);
     this.log = new LogBuffer(this.logChannels.length);
     this.runs = new RunManager(def.id);
     this.worker.onmessage = (ev: MessageEvent<WorkerToMain>) => {

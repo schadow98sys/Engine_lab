@@ -51,6 +51,17 @@ export const DIESEL_CHANNELS: readonly LogChannel[] = [
   { id: 'damage', label: 'Belastung max', unit: '%', decimals: 0, color: C.red, min: 0, max: 100, get: (s) => s.damageMaxPct },
 ];
 
+/** Roller-dyno channels (Phase 3b), only for engines with drivetrain data; 0 on the engine dyno. */
+export const DRIVETRAIN_CHANNELS: readonly LogChannel[] = [
+  { id: 'gear', label: 'Gang', unit: '', decimals: 0, color: C.white, min: 0, max: 5, get: (s) => s.gear },
+  { id: 'kmh', label: 'Geschwindigkeit', unit: 'km/h', decimals: 1, color: C.sky, min: 0, max: 200, get: (s) => s.speedKmh },
+  { id: 'clutch', label: 'Kupplungspedal', unit: '%', decimals: 0, color: C.yellow, min: 0, max: 100, get: (s) => s.clutchPedal * 100 },
+  { id: 'slip', label: 'Kupplungsschlupf', unit: '%', decimals: 0, color: C.orange, min: 0, max: 100, get: (s) => s.slipPct },
+  { id: 'clutchT', label: 'Kupplung Temp', unit: '°C', decimals: 0, color: C.red, min: 0, max: 300, get: (s) => s.clutchTempC },
+  { id: 'wheelNm', label: 'Radmoment', unit: 'Nm', decimals: 0, color: C.green, min: 0, max: 3000, get: (s) => s.wheelNm },
+  { id: 'wheelPs', label: 'Radleistung', unit: 'PS', decimals: 0, color: C.lime, min: 0, max: 130, get: (s) => s.wheelPs },
+];
+
 /** default lanes (2 channels each), like the reference layout */
 export const DIESEL_DEFAULT_LANES: readonly (readonly string[])[] = [
   ['rpm', 'pedal'],
@@ -62,9 +73,10 @@ export const DIESEL_DEFAULT_LANES: readonly (readonly string[])[] = [
   ['pmax', 'smoke'],
 ];
 
-export function channelsFor(fuel: FuelType): readonly LogChannel[] {
+export function channelsFor(fuel: FuelType, drivetrain = false): readonly LogChannel[] {
   // petrol channels come with the petrol engine (phase 4)
-  return fuel === 'diesel' ? DIESEL_CHANNELS : DIESEL_CHANNELS;
+  const base = fuel === 'diesel' ? DIESEL_CHANNELS : DIESEL_CHANNELS;
+  return drivetrain ? [...base, ...DRIVETRAIN_CHANNELS] : base;
 }
 
 export function defaultLanes(fuel: FuelType): readonly (readonly string[])[] {

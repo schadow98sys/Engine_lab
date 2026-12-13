@@ -47,6 +47,8 @@ export class DynoScreen {
     smoke: { running: false, smokeK: 0, oilSmoke: 0, waterSmoke: 0, flow: 0 },
     damageLoad: [],
     damageStage: [],
+    roller: false,
+    wheelOmega: 0,
   };
   private lastFrame = 0;
   private tileMode: 'engine' | 'roller' = 'engine';
@@ -241,6 +243,8 @@ export class DynoScreen {
       st.smoke.flow = Math.min(1, (s.rpm / 4500) * (0.3 + 0.7 * Math.min(1, s.mgActual / 45)));
       st.damageLoad = s.damageLoad;
       st.damageStage = s.damageStage;
+      st.roller = s.stand === 'roller';
+      st.wheelOmega = s.wheelOmega;
       sc.render(this.visAngle, this.app.xray, dt, st);
     }
   }

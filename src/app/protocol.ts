@@ -89,7 +89,21 @@ export const AF = {
   HISS_CYL: 31,
   /** counter: increments on every fatal failure (clank) */
   FAIL: 32,
-  SIZE: 33,
+  /** drivetrain on the roller (phase 3b) */
+  DT_ON: 33,
+  GEAR: 34,
+  /** gearbox input shaft rpm (from the wheels) */
+  IN_RPM: 35,
+  /** clutch torque / 250 Nm */
+  GEAR_LOAD: 36,
+  KMH: 37,
+  /** clutch slip power, normalised 0..1 */
+  SLIP: 38,
+  /** counter: increments on every grinding shift (crunch) */
+  GRIND: 39,
+  /** damaged gear whine 0..1 */
+  WHINE_DMG: 40,
+  SIZE: 41,
 } as const;
 
 /** Messages from main thread to the worklet (sound profile changes, analysis). */

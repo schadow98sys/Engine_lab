@@ -113,6 +113,11 @@ export class Drivetrain {
     this.rRoller = spec.rollerDiameter / 2;
   }
 
+  /** automatic clutch mid-shift (clutch open): the "driver" lifts off the throttle */
+  get liftForShift(): boolean {
+    return this.shiftMode === 'auto' && this.shiftT >= 0 && this.shiftT < 0.28 && this.gear > 0;
+  }
+
   get maxGear(): number {
     return this.spec.gears.length;
   }
@@ -187,6 +192,8 @@ export class Drivetrain {
         this.hint(`${g}. Gang würde ${this.inputRpm(g).toFixed(0)} rpm ergeben – zu schnell zum Runterschalten`);
         return;
       }
+      // a repeated request for the gear that is already being shifted to must not restart the sequence
+      if (this.shiftT >= 0 && this.shiftTo === g) return;
       this.shiftTo = g;
       this.shiftT = 0;
       return;

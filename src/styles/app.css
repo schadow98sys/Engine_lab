@@ -568,7 +568,7 @@ button.light { cursor: pointer; }
 .ds-tabs button { font-size: 10.5px; padding: 0 8px; }
 .ds-tabs { height: 26px; }
 .ds-peak { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--amber); white-space: nowrap; margin-right: 2px; }
-.ds-norm { height: 22px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); background: none; color: var(--muted); font-family: var(--mono); font-size: 8.5px; white-space: nowrap; }
+.ds-norm, .ds-x { height: 22px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); background: none; color: var(--muted); font-family: var(--mono); font-size: 8.5px; white-space: nowrap; }
 .dyno-sheet .pill-btn { height: 26px; font-size: 10.5px; }
 .ds-icon { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 13px; flex: none; }
 .ds-plot { position: relative; flex: 1; min-height: 0; }
@@ -688,7 +688,15 @@ button.light { cursor: pointer; }
   color: #f5c06a; font-size: 11px; font-weight: 600; pointer-events: none; white-space: nowrap;
 }
 .shift-toast.hidden { display: none; }
-/* header gets narrower when the clutch column is shown: drop the slot chip (only one slot until Phase 4) */
+/* the Motor/Rolle switch needs room in the header: slightly tighter chips */
+.shell.has-dt .head { gap: 4px; }
+.shell.has-dt .sep-dot { margin: 0 1px; }
+.shell.has-dt .light { padding: 0 4px; letter-spacing: 0.03em; }
+.shell.has-dt .head .pill-btn { padding-left: 7px; padding-right: 7px; }
+/* clutch column shown: drop the slot chip (only one slot until Phase 4) */
 .shell.manual .slot { display: none; }
 .shell.manual .lights { gap: 3px; }
-.shell.manual .head .pill-btn { padding-left: 7px; padding-right: 7px; }
+/* roller runs add the rpm/km/h switch: keep the header on one line */
+.ds-head > button, .ds-head > .seg { flex: none; }
+.ds-peak { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dyno-sheet.has-x:not(.expanded) .ds-title { display: none; }

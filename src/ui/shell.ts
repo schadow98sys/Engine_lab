@@ -212,6 +212,7 @@ export class Shell {
 
     this.main = h('main.main');
     this.root = h('div.shell', {}, nav, head, this.main, ctrl, this.mapMenu.pop, this.toastEl);
+    toggleClass(this.root, 'has-dt', !!app.def.drivetrain);
     app.onChange(() => this.syncStatic());
     this.syncStatic();
   }

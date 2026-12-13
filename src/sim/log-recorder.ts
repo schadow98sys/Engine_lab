@@ -52,7 +52,7 @@ export class LogRecorder {
   sample(s: SimSnapshot, lightIds: readonly string[]): LogBlock | null {
     const dt = 1 / LOG_HZ;
     // events from state edges
-    const pull = s.dynoMode === 'pull';
+    const pull = s.stand === 'roller' ? s.rollerPhase === 'ramp' : s.dynoMode === 'pull';
     if (pull && !this.lastPullActive) this.event({ t: this.clock, kind: 'pull-start', text: 'Pull Start' });
     if (!pull && this.lastPullActive) this.event({ t: this.clock, kind: 'pull-end', text: 'Pull Ende' });
     this.lastPullActive = pull;

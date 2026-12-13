@@ -84,6 +84,7 @@ Object.assign(window, {
     sceneStats: () => dyno.sceneStats(),
     send: (m: Parameters<typeof app.send>[0]) => app.send(m),
     smokeParticles: () => dyno.smokeParticles(),
+    logChannels: () => app.logChannels.map((c) => c.id),
     /** scale/offset/set whole tables of the active map (Serie → copy), for damage tests */
     tune: (edits: { id: string; mul?: number; add?: number; set?: number }[]) => {
       for (const e of edits) {

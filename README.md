@@ -2,7 +2,7 @@
 
 Technischer Motor-Simulator im Browser (iPhone quer + Desktop). Spezifikation: [SPEC.md](SPEC.md), Regeln: [CLAUDE.md](CLAUDE.md).
 
-**Stand: Phase 3** – Ein Motor (1.9 TDI PD, 105 PS) mit Physik, Prüfstand, Synthese-Sound, **Tune-Screen** (13 Diesel-Kennfelder, mehrere Maps), **Dyno-Sheet** (Kurven, Vergleich, Records, DIN/EWG/SAE), **Data log** (28 Kanäle, CSV), echten **Warnleuchten** und einem **Schadensmodell** (Kolben, Pleuel, Lager, Turbo, Kopfdichtung – sichtbar, hörbar, mit Bericht).
+**Stand: Phase 3b** – Ein Motor (1.9 TDI PD, 105 PS) mit Physik, Prüfstand, Synthese-Sound, **Tune-Screen** (13 Diesel-Kennfelder, mehrere Maps), **Dyno-Sheet** (Kurven, Vergleich, Records, DIN/EWG/SAE), **Data log** (35 Kanäle, CSV), echten **Warnleuchten**, einem **Schadensmodell** (Kolben, Pleuel, Lager, Turbo, Kopfdichtung, Getriebe, Kupplung – sichtbar, hörbar, mit Bericht) und einem **Rollenprüfstand** mit 5-Gang-Getriebe und Kupplung (selbst schalten, Radleistung, Motorleistung über Auslauf).
 
 Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, siehe „Deploy“).
 
@@ -59,7 +59,23 @@ Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, si
 - Danach kommt ein **Schadensbericht** (was, warum, Log der letzten 15 s, „Im Log öffnen“). Kachel **Zustand** im Dyno = Übersicht aller Bauteile. **Reparieren** setzt alles zurück; ein Totalausfall (Pleuel gebrochen, Lager gefressen) springt bis dahin nicht mehr an, auch nicht nach Neuladen.
 - **Settings → Schäden: aus (Sandbox)**: Belastung und Warnungen laufen weiter, aber nichts geht kaputt.
 
-Desktop-Tasten: `k` Zündung, `s` Start/Stop, `↑/↓` Gas ±10 %, Leertaste Vollgas/Leerlauf.
+### Rollenprüfstand + Getriebe (Phase 3b)
+
+- Kopfzeile **Motor | Rolle** = Prüfstand wählen. Auf der Rolle hängt der Motor mit Kupplung, 5-Gang-Getriebe (Golf V 1.9 TDI: 3,78 / 2,06 / 1,35 / 0,97 / 0,74, Achse 3,39), Antriebswellen und Rädern (195/65 R15) an einer Rolle. Daten in `src/data/engines/vw-19-tdi-pd.ts` (`drivetrain`).
+- Rechte Spalte **ROLLE**:
+  - **Straße** – die Rolle simuliert das Auto: 1361 kg, Luft- und Rollwiderstand. Anfahren, Schalten, Gas wegnehmen, Abwürgen – wie im Auto (flache Straße).
+  - **Hold** – die Rolle hält die Zielgeschwindigkeit (**+ / −** 5 km/h).
+  - **Pull** – Messlauf im eingelegten Gang (aus N: 4. Gang). Vollgas ab 1400 rpm mit 200 rpm/s, danach Kupplung auf und **Auslauf**: daraus werden die Schleppverluste (Getriebe, Reifen) bestimmt. Gespeichert wird **Radleistung** (gemessen) und **Motorleistung** = Rad + Verlust.
+  - **▲ / ▼** = Gang hoch/runter, Anzeige Gang (N, 1–5) und km/h.
+- **Settings → Schalten (Rolle)**:
+  - **ohne Kupplung** (Standard): die Kupplung macht alles selbst, beim Schalten geht das Gas kurz weg. Runterschalten, das überdrehen würde, wird verweigert.
+  - **mit Kupplung**: zusätzlicher Regler **KUPPL** (oben = getreten). Gang einlegen geht nur mit getretener Kupplung, sonst **kracht** es (Geräusch + Getriebe-Belastung). Kupplung schnappen lassen ohne Gas = abgewürgt. Runterschalten, das den Motor überdreht = Getriebeschaden. Langes Schleifen macht die Kupplung heiß (Kachel **Kupplung** °C), ab ca. 250 °C verschleißt sie, beschädigt rutscht sie, kaputt überträgt sie fast nichts mehr.
+  - Ein beschädigter Gang heult und springt unter Last raus, ein kaputter Gang geht nicht mehr rein. **Reparieren** setzt alles zurück.
+- Dyno-Sheet: Rollen-Läufe zeigen **Motor PS** (durchgezogen), **Nm** (gestrichelt) und **Rad PS** (gepunktet); Umschalter **rpm / km/h** für die X-Achse. Records zeigen „Rolle, 4. Gang“ und die Radleistung.
+- Kacheln auf der Rolle: **Speed**, **Rad** (PS), **Kupplung** (°C) statt Spritzbeginn/Menge/IAT. Neue Log-Kanäle: Gang, km/h, Kupplungspedal, Schlupf, Kupplungstemperatur, Radmoment, Radleistung.
+- Sound: Getriebeheulen (lastabhängig, lauter bei beschädigtem Gang), Reifen auf der Rolle, Kupplungsschleifen, Krachen beim Fehlschalten, Schaltpause mit Drehzahlsprung.
+
+Desktop-Tasten: `k` Zündung, `s` Start/Stop, `↑/↓` Gas ±10 %, Leertaste Vollgas/Leerlauf. Rolle: `e` hoch, `q` runter, `n` Neutral, `c` halten = Kupplung treten.
 
 iPhone: In Safari öffnen → Teilen → „Zum Home-Bildschirm“ → von dort starten = Vollbild im Querformat.
 Der Ton startet mit dem ersten Tipp (iOS-Regel).
@@ -96,7 +112,7 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 ### Kommt laut Phasenplan
 - [x] Phase 2: Tune-Screen, Maps, neuer 3D-Motor.
 - [x] Phase 3: Logs, Dyno-Sheet, Warnleuchten, Schadensmodell.
-- [ ] Phase 3b: Getriebe (5-Gang, Kupplung) + Rollenprüfstand (Radleistung, Pull im Gang).
+- [x] Phase 3b: Getriebe (5-Gang, Kupplung) + Rollenprüfstand (Radleistung, Pull im Gang).
 - [ ] Phase 4: Garage (mehrere Motoren, wischbare Slot-Karten, Laden/Duplizieren/Löschen, JSON-Export von Motoren & Maps), Builder, alle Preset-Motoren.
 - [ ] Phase 5: Sample-Schicht (Ordnerstruktur + Metadaten-JSON, Platzhalter + Liste benötigter Aufnahmen), Sound Lab, Hörpositionen.
 - [ ] Phase 6: Learn, Career.
@@ -125,4 +141,12 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] Ein Totalausfall stoppt den Motor sofort; einen langsam „sterbenden“ Motor (Drehzahl bricht über Sekunden ein) gibt es nicht.
 - [ ] Ventile, Einspritzdüsen und Kurbelwelle selbst gehen nicht kaputt (nur die 5 Bauteilgruppen oben).
 - [ ] iPhone-Performance mit Dyno-Sheet + Rauch + Log nicht auf echtem Gerät gemessen (Desktop-Chromium flüssig).
-- [ ] Getriebe + Rollenprüfstand → Phase 3b.
+- [x] Getriebe + Rollenprüfstand → Phase 3b.
+
+### Offene Punkte aus Phase 3b
+- [ ] **Automatik-Getriebe** (Wandler/DSG) – später (Florian: „später“).
+- [ ] Die über den Auslauf errechnete Motorleistung liegt ca. **5 % unter** dem Motorprüfstand (Serie: ~99,5 statt ~105 PS). Grund: lastabhängige Verluste (Zahnreibung unter Last) und die Massenträgheit des Motors misst der Auslauf nicht mit. Das ist bei echten Rollen genauso, wir korrigieren es (noch) nicht künstlich.
+- [ ] Getriebe-, Reifen- und Krach-Geräusche sind offline technisch geprüft (kein Übersteuern, keine Klicks), aber **nicht nach Gehör abgestimmt**. Zahnzahlen fürs Getriebeheulen sind typische Werte, keine echten 02J-Daten.
+- [ ] 3D: Antriebsstrang ohne Karosserie, Räder stehen auf je einer Rolle (echte Rollen haben oft zwei pro Rad). Reifen walken nicht, kein Reifenschlupf auf der Rolle.
+- [ ] Rückwärtsgang gibt es nicht (Florian: braucht man nicht). Nur flache Straße, kein Gefälle.
+- [ ] Beim Hochschalten mit Automatik-Kupplung flackert die Drehzahl kurz hoch, wenn die Kupplung wieder greift und schon Vollgas anliegt (realistisch, aber nicht so sauber wie ein DSG).

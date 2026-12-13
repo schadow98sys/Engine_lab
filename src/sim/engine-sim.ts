@@ -386,7 +386,10 @@ export class EngineSim {
     const turbo = this.turbo;
     const thermal = this.thermal;
     const dr = this.drive && this.drive.stand === 'roller' ? this.drive : null;
-    const pedalEff = (this.dyno.pullActive && !dr) || (dr && (dr.phase === 'settle' || dr.phase === 'ramp')) ? 100 : this.pedal;
+    const onRoller = !!dr && dr.stand === 'roller';
+    const pedalEff = onRoller
+      ? dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal
+      : this.dyno.pullActive ? 100 : this.pedal;
 
     // --- glow + starter ---
     if (this.glowRemaining > 0) this.glowRemaining = Math.max(0, this.glowRemaining - dt);
@@ -742,7 +745,7 @@ export class EngineSim {
       s.grindCount = dr.ev.grindCount;
       s.shiftHint = dr.ev.hint;
       s.shiftHintCount = dr.ev.hintCount;
-      if (dr.stand === 'roller') s.pedalEffective = dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : this.pedal;
+      if (dr.stand === 'roller') s.pedalEffective = dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal;
     }
     s.ambientMbar = AMB.p / 100;
     s.ambientC = AMB.t - 273.15;
