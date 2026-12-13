@@ -111,7 +111,7 @@ test('tune: Quick tune Spritzbeginn misst im Hold und schreibt die Zelle', async
   await page.waitForTimeout(1500);
   expect((await snap(page)).qtProgress).toBeGreaterThan(0);
   await page.screenshot({ path: `${SHOTS}/05-quick-tune-running.png` });
-  await expect(page.locator('.t-toast')).toContainText(/Spritzbeginn|Zelle/, { timeout: 15000 });
+  await expect(page.locator('.screen.tune .t-toast')).toContainText(/Spritzbeginn|Zelle/, { timeout: 15000 });
   await page.waitForTimeout(10000);
   expect((await snap(page)).qtProgress).toBe(-1);
   await expect(page.locator('.g-cells .cell.sel')).toHaveCount(1);

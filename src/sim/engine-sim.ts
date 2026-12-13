@@ -491,6 +491,13 @@ export class EngineSim {
   repair(): void {
     this.damage.repair();
     this.updateDamage(0, false);
+    // the engine stopped abruptly: release gas trapped in closed cylinders (new rings/gasket)
+    if (this.omega < 1) {
+      for (const c of this.cylinders) {
+        c.p = AMB.p;
+        c.closed = false;
+      }
+    }
   }
 
   /** mean peak pressure / pressure rise over the last cycles (all cylinders) */

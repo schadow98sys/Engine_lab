@@ -24,8 +24,8 @@ export interface SceneState {
   damageStage: ArrayLike<number>;
 }
 
-/** end of the exhaust extraction hose at the floor duct */
-const EXHAUST_OUT = new THREE.Vector3(0.7, -0.38, 0.7);
+/** joint downpipe → extraction hose: what the extraction does not catch escapes here */
+const EXHAUST_OUT = new THREE.Vector3(0.27, -0.36, 0.37);
 
 const VIEWS: { pos: [number, number, number]; target: [number, number, number] }[] = [
   { pos: [1.25, 0.8, 1.6], target: [-0.3, 0.02, 0.0] },

@@ -501,7 +501,7 @@ export class LogsScreen {
       g.stroke();
       g.fillStyle = '#7d8794';
       const rel = t - ref;
-      g.fillText(`${rel > 0 ? '+' : ''}${fmtTime(rel)}`, x, H - axisH + 4);
+      g.fillText(`${rel > 0 ? '+' : ''}${fmtTime(rel)}${rel === 0 ? '' : 's'}`, x, H - axisH + 4);
     }
 
     // events

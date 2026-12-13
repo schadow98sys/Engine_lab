@@ -151,7 +151,7 @@ export class SettingsScreen {
       this.normBtns.set(n, b);
       normSeg.append(b);
     }
-    this.damageBtn = h('button.btn', { onclick: () => app.setTestCell({ damage: !app.testCell.damage }) });
+    this.damageBtn = h('button.btn.dmg-switch', { onclick: () => app.setTestCell({ damage: !app.testCell.damage }) });
     const cell = h('section.panel', { 'data-section': 'testcell' },
       h('h2', { text: 'Prüfstand & Umgebung' }),
       h('div.sliders', {},

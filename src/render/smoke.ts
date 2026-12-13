@@ -139,15 +139,15 @@ export class Smoke {
       if (amount > 0.01) {
         const w = soot + oil + water + 1e-6;
         // soot near black, oil blue-grey, steam white (linear colours)
-        const r = (soot * 0.04 + oil * 0.38 + water * 0.85) / w;
-        const g = (soot * 0.04 + oil * 0.45 + water * 0.87) / w;
-        const b = (soot * 0.045 + oil * 0.62 + water * 0.9) / w;
+        const r = (soot * 0.075 + oil * 0.38 + water * 0.85) / w;
+        const g = (soot * 0.075 + oil * 0.45 + water * 0.87) / w;
+        const b = (soot * 0.08 + oil * 0.62 + water * 0.9) / w;
         const rate = 6 + amount * 46 + s.flow * 20 * amount;
         this.exhaust.acc += rate * dt;
         const speed = 0.25 + s.flow * 0.5;
         while (this.exhaust.acc >= 1) {
           this.exhaust.acc -= 1;
-          this.spawn(this.exhaust, speed, 0.12, r, g, b, 0.18 + amount * 0.5, 0.07 + amount * 0.05, 2.4);
+          this.spawn(this.exhaust, speed, 0.12, r, g, b, 0.35 + amount * 0.5, 0.09 + amount * 0.07, 2.6);
         }
       } else this.exhaust.acc = 0;
       // crankcase blow-by (broken piston / rings): light blue haze from the breather
