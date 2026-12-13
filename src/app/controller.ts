@@ -1,6 +1,7 @@
 import type { CorrectionNorm } from '../sim/correction';
 import { channelsFor, type LogChannel } from '../sim/log-channels';
 import { LogBuffer } from './log-buffer';
+import { RunManager } from './runs';
 import type { AxisKind } from '../sim/maps/types';
 import { loadSetting, saveSetting } from './storage';
 import { AudioEngine } from '../audio/audio-engine';
@@ -62,6 +63,7 @@ export class AppController {
   private audioRequested = false;
   /** live data log (10 min ring buffer) */
   readonly log: LogBuffer;
+  readonly runs: RunManager;
   readonly logChannels: readonly LogChannel[];
   private lastMapName = '';
   testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true };
@@ -73,6 +75,7 @@ export class AppController {
     this.maps = new MapManager(def, (m) => this.send(m));
     this.logChannels = channelsFor(def.fuel);
     this.log = new LogBuffer(this.logChannels.length);
+    this.runs = new RunManager(def.id);
     this.worker.onmessage = (ev: MessageEvent<WorkerToMain>) => {
       const d = ev.data;
       if (d.type === 'snapshot') {
@@ -83,6 +86,9 @@ export class AppController {
           this.pedal = 0;
           this.send({ type: 'pedal', value: 0 });
         }
+      } else if (d.type === 'pullRun') {
+        const run = this.runs.add(d.run, this.maps.active.name);
+        this.log.addEvent({ t: this.log.tLast, kind: 'pull-end', text: `${run.name} gespeichert` });
       } else if (d.type === 'log') {
         this.log.push(d.block);
         const name = this.maps.active.name;

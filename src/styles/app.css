@@ -553,3 +553,53 @@ button.light { cursor: pointer; }
 .lg-row-name { font-size: 12px; font-weight: 500; }
 .lg-row .tb { height: 28px; }
 .screen.logs { position: absolute; }
+
+/* ---------- dyno sheet (phase 3) ---------- */
+.dyno-sheet {
+  position: absolute; left: 221px; right: 6px; bottom: 6px; height: 47%; z-index: 4;
+  display: flex; flex-direction: column; padding: 6px 8px 6px; gap: 4px; background: rgba(14, 17, 23, 0.94);
+}
+.dyno-sheet.expanded { top: 6px; height: auto; }
+.dyno-sheet.collapsed { height: 38px; }
+.dyno-sheet.collapsed .ds-plot, .dyno-sheet.collapsed .ds-chips { display: none; }
+.ds-head { display: flex; align-items: center; gap: 5px; flex: none; height: 26px; }
+.ds-title { font-size: 12.5px; font-weight: 600; margin-right: 4px; white-space: nowrap; }
+.ds-tabs button { font-size: 10.5px; padding: 0 8px; }
+.ds-tabs { height: 26px; }
+.ds-peak { font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--amber); white-space: nowrap; margin-right: 2px; }
+.ds-norm { height: 22px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--border); background: none; color: var(--muted); font-family: var(--mono); font-size: 8.5px; white-space: nowrap; }
+.dyno-sheet .pill-btn { height: 26px; font-size: 10.5px; }
+.ds-icon { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); font-size: 13px; flex: none; }
+.ds-plot { position: relative; flex: 1; min-height: 0; }
+.ds-plot canvas { position: absolute; inset: 0; }
+.ds-chips { flex: none; display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; min-height: 26px; align-items: center; }
+.ds-chip {
+  display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #3a4454;
+  background: var(--panel-solid); color: var(--text-2); font-size: 10.5px; white-space: nowrap; flex: none;
+}
+.ds-chip i { width: 8px; height: 8px; border-radius: 50%; }
+.ds-chip b { font-family: var(--mono); color: var(--text); }
+.ds-rec { position: absolute; inset: 0; z-index: 5; padding: 8px 10px; background: var(--panel-solid); border-radius: inherit; display: flex; flex-direction: column; gap: 6px; }
+.ds-rec.hidden { display: none; }
+.ds-rec-list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+.ds-rec-row { display: flex; align-items: center; gap: 7px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 8px; min-height: 34px; }
+.ds-rank { font-family: var(--mono); font-size: 10px; color: var(--muted); width: 18px; }
+.ds-check { width: 22px; height: 22px; border-radius: 6px; border: 1px solid #3a4454; background: none; display: flex; align-items: center; justify-content: center; flex: none; }
+.ds-check i { width: 10px; height: 10px; border-radius: 3px; }
+.ds-rec-ps { font-family: var(--mono); font-size: 12px; min-width: 64px; }
+.ds-rec-nm { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); min-width: 46px; }
+.ds-rec-name { font-size: 11.5px; font-weight: 500; text-decoration: underline dotted var(--dim); cursor: text; }
+.ds-rename { width: 130px; height: 24px; border-radius: 6px; border: 1px solid #3a4454; background: var(--panel-2); color: var(--text); font-size: 11px; padding: 0 6px; }
+.ds-rec-row .note { font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-rec-row .tb { height: 26px; }
+.ds-tabs { flex-direction: row; flex: none; }
+.ds-tabs button { height: 20px; }
+.ds-rec-name { white-space: nowrap; }
+.ds-title { font-size: 12px; }
+.ds-tabs button { padding: 0 6px; }
+.ds-head { gap: 4px; }
+.ds-icon { width: 23px; height: 23px; font-size: 12px; }
+.ds-tabs button { font-size: 10px; padding: 0 5px; }
+.ds-title { font-size: 11.5px; margin-right: 2px; }
+.dyno-sheet .ds-recbtn { padding: 0 8px; }
+.dyno-sheet { padding: 6px 6px 6px 8px; }

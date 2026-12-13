@@ -1,0 +1,129 @@
+import type { SimSnapshot } from './engine-sim';
+
+/** one dyno run: values averaged in 50-rpm bins during a full-load pull (raw = uncorrected) */
+export interface DynoRun {
+  id: string;
+  name: string;
+  engineId: string;
+  mapName: string;
+  createdAt: number;
+  /** engine dyno now; 'roller' comes with phase 3b */
+  stand: 'engine' | 'roller';
+  gear?: number;
+  pinned: boolean;
+  ambient: { pMbar: number; tC: number };
+  /** mean q/r for the EWG/ISO 1585 diesel factor */
+  qPerR: number;
+  rpm: number[];
+  nm: number[];
+  ps: number[];
+  lambda: number[];
+  lambdaMin: number[];
+  smoke: number[];
+  boost: number[];
+  boostTarget: number[];
+  soi: number[];
+  mg: number[];
+  egt: number[];
+}
+
+export type RunChannel = 'nm' | 'ps' | 'lambda' | 'lambdaMin' | 'smoke' | 'boost' | 'boostTarget' | 'soi' | 'mg' | 'egt';
+const KEYS: RunChannel[] = ['nm', 'ps', 'lambda', 'lambdaMin', 'smoke', 'boost', 'boostTarget', 'soi', 'mg', 'egt'];
+const BIN = 50;
+const MAX_BINS = 140; // up to 7000 rpm
+
+/**
+ * Worker side: bins snapshot values while the dyno runs a pull.
+ * Fixed arrays, no allocation per tick; a result object is created once per finished pull.
+ */
+export class PullRecorder {
+  private readonly sum: Record<RunChannel, Float64Array>;
+  private readonly cnt = new Uint32Array(MAX_BINS);
+  private active = false;
+  private qr = 0;
+  private qrN = 0;
+  /** live partial run for the sheet (bins filled so far), updated on demand */
+  binsFilled = 0;
+  private readonly displacementL: number;
+  private readonly cylinders: number;
+
+  constructor(displacementL: number, cylinders: number) {
+    this.displacementL = displacementL;
+    this.cylinders = cylinders;
+    this.sum = Object.fromEntries(KEYS.map((k) => [k, new Float64Array(MAX_BINS)])) as Record<RunChannel, Float64Array>;
+  }
+
+  get recording(): boolean {
+    return this.active;
+  }
+
+  private reset(): void {
+    for (const k of KEYS) this.sum[k].fill(0);
+    this.cnt.fill(0);
+    this.qr = 0;
+    this.qrN = 0;
+    this.binsFilled = 0;
+  }
+
+  /**
+   * call once per worker tick with the fresh snapshot.
+   * @returns the finished run (raw values) when a pull ends, else null
+   */
+  sample(s: SimSnapshot): Omit<DynoRun, 'id' | 'name' | 'engineId' | 'mapName' | 'createdAt' | 'pinned'> | null {
+    const pulling = s.dynoMode === 'pull' && s.runState === 'run' && s.pedalEffective >= 99.5;
+    if (pulling && !this.active) {
+      this.active = true;
+      this.reset();
+    }
+    if (this.active && pulling) {
+      // only record once the ramp is running (pull rpm reached)
+      if (s.pullRamping) {
+        const b = Math.floor(s.rpm / BIN);
+        if (b >= 0 && b < MAX_BINS) {
+          const sm = this.sum;
+          sm.nm[b] += s.torqueNm;
+          sm.ps[b] += s.powerPs;
+          sm.lambda[b] += Math.min(4, s.lambda);
+          sm.lambdaMin[b] += s.lambdaMin;
+          sm.smoke[b] += s.smokeK;
+          sm.boost[b] += s.boostBar;
+          sm.boostTarget[b] += s.boostTargetBar;
+          sm.soi[b] += s.soiBtdc;
+          sm.mg[b] += s.mgActual;
+          sm.egt[b] += s.egtC;
+          this.cnt[b]++;
+          // q: mg per cycle and litre; r: boost pressure ratio
+          const q = (s.mgActual * this.cylinders) / this.displacementL;
+          const r = s.mapBarAbs / (s.ambientMbar / 1000);
+          this.qr += q / Math.max(1, r);
+          this.qrN++;
+        }
+      }
+      return null;
+    }
+    if (this.active && !pulling) {
+      this.active = false;
+      const finished = s.pullFinished || s.dynoMode === 'free';
+      return finished ? this.result(s) : null;
+    }
+    return null;
+  }
+
+  private result(s: SimSnapshot): Omit<DynoRun, 'id' | 'name' | 'engineId' | 'mapName' | 'createdAt' | 'pinned'> | null {
+    const out = { rpm: [] as number[] } as Record<RunChannel | 'rpm', number[]>;
+    for (const k of KEYS) out[k] = [];
+    for (let b = 0; b < MAX_BINS; b++) {
+      const n = this.cnt[b];
+      if (n < 3) continue;
+      out.rpm.push(b * BIN + BIN / 2);
+      for (const k of KEYS) out[k].push(this.sum[k][b] / n);
+    }
+    if (out.rpm.length < 10) return null; // aborted early: not a usable run
+    return {
+      stand: 'engine',
+      ambient: { pMbar: s.ambientMbar, tC: s.ambientC },
+      qPerR: this.qrN ? this.qr / this.qrN : 50,
+      ...(out as Record<RunChannel | 'rpm', number[]>),
+    };
+  }
+}

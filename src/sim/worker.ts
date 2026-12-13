@@ -5,6 +5,7 @@ import { VW_19_TDI_PD } from '../data/engines/vw-19-tdi-pd';
 import { EngineSim, type SimSnapshot } from './engine-sim';
 import { channelsFor } from './log-channels';
 import { LogRecorder } from './log-recorder';
+import { PullRecorder } from './pull-recorder';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -13,6 +14,7 @@ let audioPort: MessagePort | null = null;
 const audioFrame = new Float32Array(AF.SIZE);
 let snap: SimSnapshot = sim.snapshot();
 const logRec = new LogRecorder(channelsFor(VW_19_TDI_PD.fuel));
+const pullRec = new PullRecorder(sim.geo.displacement * VW_19_TDI_PD.cylinders * 1000, VW_19_TDI_PD.cylinders);
 
 // --- adaptive rate ---
 let rateIndex = 0;
@@ -84,6 +86,11 @@ function tick(): void {
   }
   snap = sim.snapshot(snap);
   sim.updateLights(elapsed, snap);
+  const run = pullRec.sample(snap);
+  if (run) {
+    const msg: WorkerToMain = { type: 'pullRun', run };
+    self.postMessage(msg);
+  }
   const block = logRec.sample(snap, VW_19_TDI_PD.warnings.lights);
   if (block) {
     const msg: WorkerToMain = { type: 'log', block };

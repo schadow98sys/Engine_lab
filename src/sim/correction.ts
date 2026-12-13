@@ -4,6 +4,8 @@
  */
 export type CorrectionNorm = 'none' | 'din' | 'ewg' | 'sae';
 
+export const NORM_SHORT: Record<CorrectionNorm, string> = { none: 'roh', din: 'DIN', ewg: 'EWG', sae: 'SAE' };
+
 export const NORM_LABEL: Record<CorrectionNorm, string> = {
   none: 'unkorrigiert',
   din: 'DIN 70020',

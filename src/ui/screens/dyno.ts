@@ -2,6 +2,7 @@ import type { AppController } from '../../app/controller';
 import { DynoScene } from '../../render/dyno-scene';
 import type { SimSnapshot } from '../../sim/engine-sim';
 import { Gauge } from '../components/gauge';
+import { DynoSheet } from '../dyno-sheet';
 import { h, setText, toggleClass } from '../dom';
 
 interface Tile {
@@ -25,6 +26,7 @@ export class DynoScreen {
   private readonly wbTarget: HTMLElement;
   private readonly tiles: Record<string, Tile> = {};
   private readonly hint: HTMLElement;
+  readonly sheet: DynoSheet;
   private visAngle = 0;
   private lastFrame = 0;
   private viewApplied = 0;
@@ -69,9 +71,11 @@ export class DynoScreen {
 
     this.sceneHost = h('div.dyno-3d');
     this.hint = h('div.panel.dyno-hint', { html: '<b>KEY</b> drücken, dann <b>START</b>.<br>Sound startet mit dem ersten Tipp.' });
+    this.sheet = new DynoSheet(app);
     this.root = h('section.screen', { 'data-screen': 'dyno' },
       this.sceneHost,
       h('div.dyno-left', {}, gauges, wideband, tileGrid),
+      this.sheet.root,
       this.hint,
     );
   }
@@ -111,6 +115,7 @@ export class DynoScreen {
   update(s: SimSnapshot, now: number, active: boolean): void {
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = now;
+    this.sheet.update(s, now, active);
     // values
     this.tacho.set(s.rpm / 1000);
     this.boost.set(s.boostBar);

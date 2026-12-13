@@ -47,6 +47,8 @@ export interface SimSnapshot {
   dynoTargetRpm: number;
   pullRpm: number;
   pullFinished: boolean;
+  /** pull ramp running (measurement phase, after the settle time) */
+  pullRamping: boolean;
   brakeTorqueNm: number;
   /** per cylinder: last combustion rate (bar/°) and EVO pressure (bar), misfire 0/1 */
   combRate: number[];
@@ -419,7 +421,7 @@ export class EngineSim {
       mapBarAbs: 1, boostBar: 0, boostTargetBar: 1, lambda: 99, lambdaMin: 1.2, soiBtdc: 0, mg: 0,
       injPressureBar: 0, egtC: 20, iatC: 20, coolantC: 20, oilC: 20, oilPressureBar: 0, turboRpm: 0, vtgPos: 0,
       pedal: 0, pedalEffective: 0, limiter: 'off', governorActive: false, dynoMode: 'free', dynoTargetRpm: 2000,
-      pullRpm: 0, pullFinished: false, brakeTorqueNm: 0,
+      pullRpm: 0, pullFinished: false, pullRamping: false, brakeTorqueNm: 0,
       combRate: new Array<number>(n).fill(0), pEvo: new Array<number>(n).fill(1), misfire: new Array<number>(n).fill(0), load: 0,
       mgActual: 0, airMg: 0, egrPct: 0, pilotSepDeg: 0, injDurationDeg: 0, vtgPilotPct: 0, pMaxBar: 0, combRateMax: 0,
       boostLimitBar: 2.5, boostProtect: false, egtProtect: false, injectorLimit: false, learnOn: false, learnSeconds: 0, qtProgress: -1,
@@ -460,6 +462,7 @@ export class EngineSim {
     s.dynoTargetRpm = this.dyno.targetRpm;
     s.pullRpm = this.dyno.pullRpm;
     s.pullFinished = this.dyno.pullFinished;
+    s.pullRamping = this.dyno.pullRamping;
     this.dyno.pullFinished = false;
     s.brakeTorqueNm = this.dyno.brakeTorque;
     for (let i = 0; i < n; i++) {
