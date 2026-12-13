@@ -70,5 +70,7 @@ Object.assign(window, {
     camera: (pos: [number, number, number], target: [number, number, number]) => dyno.debugCamera(pos, target),
     renderInfo: () => dyno.renderInfo(),
     sceneStats: () => dyno.sceneStats(),
+    send: (m: Parameters<typeof app.send>[0]) => app.send(m),
+    smokeParticles: () => dyno.smokeParticles(),
   },
 });

@@ -173,6 +173,37 @@ function buildHead(c: Ctx): void {
   }));
   cover.add(grip);
   cover.add(mesh(tube([[-L / 2 + 0.03, yc + 0.05, -0.07], [-L / 2 + 0.0, yc + 0.06, -0.1], [-L / 2 + 0.02, yc + 0.02, -0.17]], 0.011), m.rubber));
+  const breather = new THREE.Object3D();
+  breather.name = N.smokeBreather;
+  breather.position.set(-L / 2 + 0.02, yc + 0.0, -0.18);
+  c.root.add(breather);
+
+  // head gasket: thin multi-layer steel plate between block and head (seen as a dark seam,
+  // in X-ray it is marked when it fails)
+  const gs = new THREE.Shape();
+  const gw = L - 0.012;
+  const gd = 0.198;
+  const gr = 0.008;
+  gs.moveTo(-gw / 2 + gr, -gd / 2);
+  gs.lineTo(gw / 2 - gr, -gd / 2);
+  gs.quadraticCurveTo(gw / 2, -gd / 2, gw / 2, -gd / 2 + gr);
+  gs.lineTo(gw / 2, gd / 2 - gr);
+  gs.quadraticCurveTo(gw / 2, gd / 2, gw / 2 - gr, gd / 2);
+  gs.lineTo(-gw / 2 + gr, gd / 2);
+  gs.quadraticCurveTo(-gw / 2, gd / 2, -gw / 2, gd / 2 - gr);
+  gs.lineTo(-gw / 2, -gd / 2 + gr);
+  gs.quadraticCurveTo(-gw / 2, -gd / 2, -gw / 2 + gr, -gd / 2);
+  for (let i = 0; i < n; i++) {
+    const hole = new THREE.Path();
+    hole.absarc(k.cylX(i), 0, c.def.bore / 2 + 0.0015, 0, Math.PI * 2, true);
+    gs.holes.push(hole);
+  }
+  const gGeo = new THREE.ExtrudeGeometry(gs, { depth: 0.0011, bevelEnabled: false, curveSegments: 32 });
+  gGeo.rotateX(Math.PI / 2);
+  const gasket = new THREE.Group();
+  gasket.name = N.gasket;
+  gasket.add(mesh(gGeo, m.gasket, [0, deckY - 0.00005, 0]));
+  c.root.add(gasket);
 }
 
 // ------------------------------------------------------------------ timing belt side (+X)

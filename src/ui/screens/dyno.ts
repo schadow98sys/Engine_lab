@@ -1,5 +1,5 @@
 import type { AppController } from '../../app/controller';
-import { DynoScene } from '../../render/dyno-scene';
+import { DynoScene, type SceneState } from '../../render/dyno-scene';
 import type { SimSnapshot } from '../../sim/engine-sim';
 import { Gauge } from '../components/gauge';
 import { DynoSheet } from '../dyno-sheet';
@@ -28,6 +28,13 @@ export class DynoScreen {
   private readonly hint: HTMLElement;
   readonly sheet: DynoSheet;
   private visAngle = 0;
+  private readonly sceneState: SceneState = {
+    turboRpm: 0,
+    vtgOpen: 0.6,
+    smoke: { running: false, smokeK: 0, oilSmoke: 0, waterSmoke: 0, flow: 0 },
+    damageLoad: [],
+    damageStage: [],
+  };
   private lastFrame = 0;
   private viewApplied = 0;
 
@@ -112,6 +119,11 @@ export class DynoScreen {
     return this.ensureScene().stats();
   }
 
+  /** test hook */
+  smokeParticles(): number {
+    return this.scene?.smokeParticles ?? 0;
+  }
+
   update(s: SimSnapshot, now: number, active: boolean): void {
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = now;
@@ -156,7 +168,17 @@ export class DynoScreen {
         this.viewApplied = this.app.viewIndex;
         sc.setView(this.app.viewIndex);
       }
-      sc.render(this.visAngle, this.app.xray, dt, s.turboRpm, s.vtgPos);
+      const st = this.sceneState;
+      st.turboRpm = s.turboRpm;
+      st.vtgOpen = s.vtgPos;
+      st.smoke.running = s.runState === 'run' || s.rpm > 200;
+      st.smoke.smokeK = s.smokeK;
+      st.smoke.oilSmoke = s.oilSmoke;
+      st.smoke.waterSmoke = s.waterSmoke;
+      st.smoke.flow = Math.min(1, (s.rpm / 4500) * (0.3 + 0.7 * Math.min(1, s.mgActual / 45)));
+      st.damageLoad = s.damageLoad;
+      st.damageStage = s.damageStage;
+      sc.render(this.visAngle, this.app.xray, dt, st);
     }
   }
 }

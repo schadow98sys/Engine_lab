@@ -2,6 +2,21 @@ import * as THREE from 'three';
 import type { EngineDefinition } from '../data/engines/types';
 import { GLB_NODE_NAMES, type EngineVisual } from './engine-visual';
 import { Kinematics } from './kinematics';
+import { damageParts } from '../sim/damage';
+
+interface EmissiveMat {
+  mat: THREE.MeshStandardMaterial;
+  color: THREE.Color;
+  intensity: number;
+}
+
+interface DamageTarget {
+  node: THREE.Object3D | null;
+  mats: EmissiveMat[];
+  kind: 'piston' | 'rod' | 'bearing' | 'turbo' | 'gasket';
+  /** last applied visual level (avoids touching materials every frame when nothing changes) */
+  applied: number;
+}
 
 interface Moving {
   node: THREE.Object3D;
@@ -36,6 +51,7 @@ export class RiggedEngineVisual implements EngineVisual {
   private readonly tmp = { y: 0, z: 0 };
   private xray = false;
   private xrayApplied: boolean | null = null;
+  private readonly damage: DamageTarget[] = [];
 
   constructor(root: THREE.Object3D, def: EngineDefinition) {
     this.object = root;
@@ -90,7 +106,76 @@ export class RiggedEngineVisual implements EngineVisual {
     for (const list of [...this.valvesIn, ...this.valvesEx]) for (const m of list) this.internals.push(m.node);
     if (this.crank) this.internals.push(this.crank);
     if (this.cam) this.internals.push(this.cam);
+    this.buildDamageTargets(def);
     this.setXray(false);
+  }
+
+  /** one entry per damage part (order of damageParts); materials cloned so only that part glows */
+  private buildDamageTargets(def: EngineDefinition): void {
+    const N = GLB_NODE_NAMES;
+    const find = (name: string) => this.object.getObjectByName(name) ?? null;
+    const shellOwned = new Set<THREE.Material>(this.shellMats.map((s) => s.mat));
+    for (const p of damageParts(def)) {
+      let node: THREE.Object3D | null = null;
+      if (p.kind === 'piston') node = find(N.piston(p.cyl + 1));
+      else if (p.kind === 'rod') node = find(N.conrod(p.cyl + 1));
+      else if (p.kind === 'bearing') node = this.crank;
+      else if (p.kind === 'turbo') node = find(`${N.shellPrefix}turbo`);
+      else node = find(N.gasket);
+      const mats: EmissiveMat[] = [];
+      node?.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+        let mat = mesh.material as THREE.MeshStandardMaterial;
+        if (!mat.isMeshStandardMaterial) return;
+        // shell materials are already cloned per mesh (X-ray); everything else is shared → clone
+        if (!shellOwned.has(mat)) {
+          mat = mat.clone();
+          mesh.material = mat;
+        }
+        mats.push({ mat, color: mat.emissive.clone(), intensity: mat.emissiveIntensity });
+      });
+      this.damage.push({ node, mats, kind: p.kind, applied: 0 });
+    }
+  }
+
+  /**
+   * Amber glow from 50 % load (warning), orange when damaged, pulsing red when broken.
+   * Bent rods are drawn slightly skewed. No allocation per frame.
+   */
+  setDamage(load: ArrayLike<number>, stage: ArrayLike<number>, t: number): void {
+    const n = Math.min(this.damage.length, load.length);
+    for (let i = 0; i < n; i++) {
+      const d = this.damage[i];
+      const st = stage[i] ?? 0;
+      const ld = load[i] ?? 0;
+      let lvl = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      if (st >= 2) {
+        lvl = 1.1 + 0.5 * Math.sin(t * 9);
+        r = 1; g = 0.06; b = 0.04;
+      } else if (st >= 1) {
+        lvl = 0.75 + 0.25 * Math.sin(t * 5);
+        r = 1; g = 0.32; b = 0.05;
+      } else if (ld >= 0.5) {
+        lvl = (0.25 + (ld - 0.5) * 1.1) * (0.8 + 0.2 * Math.sin(t * 3.5));
+        r = 1; g = 0.62; b = 0.12;
+      }
+      if (lvl === 0 && d.applied === 0) continue;
+      d.applied = lvl;
+      for (const e of d.mats) {
+        if (lvl === 0) {
+          e.mat.emissive.copy(e.color);
+          e.mat.emissiveIntensity = e.intensity;
+        } else {
+          e.mat.emissive.setRGB(r, g, b);
+          e.mat.emissiveIntensity = lvl;
+        }
+      }
+      if (d.kind === 'rod' && d.node) d.node.rotation.z = st >= 2 ? 0.14 : st >= 1 ? 0.05 : 0;
+    }
   }
 
   setCrankAngle(deg: number): void {
