@@ -93,6 +93,21 @@ export class DynoScreen {
     this.scene.resize(r.width, r.height, LEFT_COL);
   }
 
+  /** test hook for screenshots */
+  debugCamera(pos: [number, number, number], target: [number, number, number]): void {
+    this.ensureScene().setCamera(pos, target);
+  }
+
+  /** test hook: draw calls / triangles of the last frame */
+  renderInfo(): { calls: number; triangles: number; geometries: number; textures: number } {
+    const i = this.ensureScene().info;
+    return { calls: i.render.calls, triangles: i.render.triangles, geometries: i.memory.geometries, textures: i.memory.textures };
+  }
+
+  sceneStats(): Record<string, number> {
+    return this.ensureScene().stats();
+  }
+
   update(s: SimSnapshot, now: number, active: boolean): void {
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0.016;
     this.lastFrame = now;
@@ -111,7 +126,7 @@ export class DynoScreen {
     setText(T.power.val, s.powerPs.toFixed(0));
     setText(T.torque.val, Math.max(0, s.torqueNm).toFixed(0));
     setText(T.timing.val, s.mg > 0.01 ? s.soiBtdc.toFixed(1) : '—');
-    setText(T.qty.val, s.mg.toFixed(1));
+    setText(T.qty.val, s.mgActual.toFixed(1));
     setText(T.egt.val, s.egtC.toFixed(0));
     setText(T.iat.val, s.iatC.toFixed(0));
     setText(T.coolant.val, s.coolantC.toFixed(0));
@@ -136,7 +151,7 @@ export class DynoScreen {
         this.viewApplied = this.app.viewIndex;
         sc.setView(this.app.viewIndex);
       }
-      sc.render(this.visAngle, this.app.xray, dt);
+      sc.render(this.visAngle, this.app.xray, dt, s.turboRpm, s.vtgPos);
     }
   }
 }

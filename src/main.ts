@@ -63,5 +63,8 @@ Object.assign(window, {
     snapshot: () => app.snap,
     maps: () => ({ active: app.maps.active.name, list: app.maps.maps.map((m) => m.name) }),
     perf: () => app.perf,
+    camera: (pos: [number, number, number], target: [number, number, number]) => dyno.debugCamera(pos, target),
+    renderInfo: () => dyno.renderInfo(),
+    sceneStats: () => dyno.sceneStats(),
   },
 });

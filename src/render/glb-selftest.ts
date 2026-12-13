@@ -1,3 +1,4 @@
+import type * as THREE from 'three';
 import type { EngineDefinition } from '../data/engines/types';
 import { GLB_NODE_NAMES } from './engine-visual';
 import { loadGlbEngine } from './glb-engine';
@@ -10,6 +11,16 @@ import { buildProceduralEngine } from './procedural-engine';
 export async function glbSelfTest(def: EngineDefinition): Promise<{ bytes: number; pistonsFound: number; pistonMoved: boolean; crankFound: boolean }> {
   const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
   const model = buildProceduralEngine(def);
+  // the test checks node names + rig, not textures: drop the separate roughness maps (glTF wants
+  // them packed with metalness, the exporter would warn about merging them)
+  model.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (m && 'roughnessMap' in m && m.roughnessMap) {
+      const c = m.clone();
+      c.roughnessMap = null;
+      (o as THREE.Mesh).material = c;
+    }
+  });
   const glb = (await new GLTFExporter().parseAsync(model, { binary: true })) as ArrayBuffer;
   const url = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
   try {

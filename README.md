@@ -2,7 +2,7 @@
 
 Technischer Motor-Simulator im Browser (iPhone quer + Desktop). Spezifikation: [SPEC.md](SPEC.md), Regeln: [CLAUDE.md](CLAUDE.md).
 
-**Stand: Phase 1** – Grundgerüst mit einem Motor (1.9 TDI PD, 105 PS), Physik, Prüfstand und Synthese-Sound.
+**Stand: Phase 2** – Ein Motor (1.9 TDI PD, 105 PS) mit Physik, Prüfstand, Synthese-Sound und **Tune-Screen** (13 Diesel-Kennfelder live editierbar, mehrere Maps, JSON-Export/-Import). 3D-Motor und Prüfstand komplett neu modelliert.
 
 Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, siehe „Deploy“).
 
@@ -20,6 +20,18 @@ Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, si
 6. **Settings**: Ton an/aus, **Sound-Debug** (Regler für jede Klangschicht, JSON-Export/-Import),
    **Aufnahme-Vergleich** (echte Aufnahme hochladen → Spektrum und Motorordnungen vs. Synthese),
    **Simulation** (Physik-Rate, Auslastung, Motor kalt/warm zurücksetzen).
+
+### Tune (Phase 2)
+
+- Links die Tabellen (Fuel, Timing, Boost, Emission, Start/Leerlauf). Oben 8 Live-Kacheln passend zur Tabelle.
+- **Grid** = Zahlen-Tabelle, **3D** = Kennfeld-Fläche (ziehen = drehen). Der pinke Punkt ist der Live-Cursor (wo der Motor gerade läuft), **Follow** markiert automatisch die Zelle darunter.
+- Zellen auswählen: tippen, mit dem Finger ziehen = Rechteck, **+Auswahl** = mehrere Bereiche sammeln, Achsbeschriftung tippen = ganze Zeile/Spalte.
+- Werkzeuge: **− / +** (ein Schritt), **%** (prozentual), **=** (Wert setzen, Ziffernblock), **Interp** (zwischen den Ecken interpolieren), **Smooth** (glätten), **↶ / ↷** (Undo/Redo, 100 Schritte pro Map).
+- **Quick tune**: je nach Tabelle (z. B. Spritzbeginn: sucht im Dyno-Hold den besten Zeitpunkt innerhalb der Druck-/Temperaturgrenzen; Fahrerwunsch/Rauchbegrenzer: Ziel-Lambda; PD-Dauer: an gemessene Menge angleichen).
+- **Fix from pull**: nach einem Dyno-Pull nimmt es dort Menge raus, wo λ < 1,2 oder EGT > 780 °C war (nimmt nur weg, legt nie drauf). Vorschau → **Übernehmen/Verwerfen**.
+- **Learn map** + **Apply learn** (VTG-Vorsteuerung): lernt im stationären Betrieb, wie weit die VTG wirklich stehen muss.
+- **Map-Chip** in der Kopfzeile: Maps wechseln, kopieren, umbenennen, löschen, JSON exportieren/importieren. Die Serie ist schreibgeschützt; die erste Änderung legt automatisch „Stage 1“ an. Maps werden im Browser (IndexedDB) gespeichert.
+- Jede Änderung wirkt sofort auf Physik **und** Sound. Extreme Werte → Warnleuchten (KNOCK = Spitzendruck/Druckanstieg, FUEL = zu fett/Injektor am Limit, BOOST, HOT, LIMIT) und Schutzfunktionen der ECU (Ladedruck-, Abgastemperaturschutz). Schäden kommen in Phase 3.
 
 Desktop-Tasten: `k` Zündung, `s` Start/Stop, `↑/↓` Gas ±10 %, Leertaste Vollgas/Leerlauf.
 
@@ -56,8 +68,8 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 ## TODO
 
 ### Kommt laut Phasenplan
-- [ ] Phase 2: Tune-Screen (Grid/3D-Tabellen inkl. Diesel-Tabellen, Live-Cursor, Werkzeuge). Die Kennfelder existieren schon in `src/data/engines/`, sind aber noch nicht im UI editierbar. Der „Base map“-Chip ist bis dahin nur eine Anzeige.
-- [ ] Phase 3: Logs, Dyno-Sheet (Kurven, Läufe, Records), restliche Warnleuchten (KNOCK, LEAN, FUEL sind gestrichelt = noch nicht simuliert), Schadensmodell.
+- [x] Phase 2: Tune-Screen, Maps, neuer 3D-Motor.
+- [ ] Phase 3: Logs (der „Log“-Knopf im Tune ist bis dahin deaktiviert), Dyno-Sheet (Kurven, Läufe, Records), Schadensmodell (Kolben, Turbo, Kopfdichtung …). LEAN bleibt beim Diesel gestrichelt (gibt es da nicht).
 - [ ] Phase 4: Garage (mehrere Motoren, wischbare Slot-Karten, Laden/Duplizieren/Löschen, JSON-Export von Motoren & Maps), Builder, alle Preset-Motoren.
 - [ ] Phase 5: Sample-Schicht (Ordnerstruktur + Metadaten-JSON, Platzhalter + Liste benötigter Aufnahmen), Sound Lab, Hörpositionen.
 - [ ] Phase 6: Learn, Career.
@@ -65,8 +77,16 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 ### Offene Punkte aus Phase 1
 - [ ] Klang nach Gehör abstimmen (Sound-Debug-Panel → JSON → Klangprofil). Technisch geprüft, aber noch von niemandem angehört.
 - [ ] Performance auf echtem iPhone messen (Settings → Simulation zeigt Rate/Auslastung/fps). Bisher nur im Desktop-Chromium gemessen.
-- [ ] 3D-Motor ist prozedural und eher schematisch; echtes GLB-Modell einbinden, sobald vorhanden (Draco-Loader fehlt noch).
+- [ ] 3D-Motor ist prozedural (Phase 2 neu: Rundungen, Rippen, Schrauben, VTG-Lader mit Schnecken, gebogene Rohre, PBR + AO). Ein professionelles GLB sähe trotzdem besser aus → einbinden, sobald vorhanden (Draco-Loader fehlt noch).
 - [ ] Bei hohen Drehzahlen „stroboskopiert“ die X-ray-Animation (60 fps vs. 70 Umdrehungen/s) – evtl. Bewegungsunschärfe.
-- [ ] AGR, Partikelfilter, Kat-Temperatur sind im Physikmodell nicht enthalten.
+- [ ] Partikelfilter und Kat-Temperatur sind im Physikmodell nicht enthalten (AGR ist seit Phase 2 drin).
 - [ ] Aufnahme-Vergleich: Ordnungen werden als Liste ausgegeben, ein Balkendiagramm fehlt noch.
 - [ ] Turbo-Kennfelder sind vereinfacht (Druckverhältnis aus Wellendrehzahl, keine Pumpgrenze).
+
+### Offene Punkte aus Phase 2
+- [ ] Benziner-Tabellen sind als Struktur da (`src/sim/maps/petrol-tables.ts`), kommen aber erst mit einem Benzin-Motor (Phase 4) ins UI.
+- [ ] „Apply learn“ gibt es nur für die VTG-Vorsteuerung. Leerlauf-Lernen fällt weg, weil die Leerlauf-Tabelle eine Solldrehzahl ist (der Regler gleicht selbst aus).
+- [ ] Rauch-abhängiger Klang (Ruß bei zu fett) ist nicht modelliert; zu fett sieht man nur an λ und der FUEL-Leuchte.
+- [ ] Liegt der Ladedruck-Sollwert über dem, was der Lader schafft, pendelt der Ladedruckschutz (Leuchte BOOST) – physikalisch so gewollt, aber etwas nervös.
+- [ ] 3D: echte iPhone-fps noch nicht gemessen (Desktop: ~215 Draw Calls/Frame inkl. AO-Pass, ~265 k Dreiecke über beide Pässe). Schatten werden nur bei Modell-/X-ray-Wechsel neu berechnet.
+- [ ] Prüfstandsraum ist schlicht (Wand, Kabelkanal, Licht); keine Abgasabsaugung mit Animation, kein Rauch.

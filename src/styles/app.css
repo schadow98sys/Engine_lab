@@ -394,10 +394,10 @@ button { font: inherit; color: inherit; }
 .t-seg button { height: 20px; }
 .t-seg button { padding: 0 9px; }
 .t-tiles { flex: none; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 4px; }
-.t-tiles .tile { height: 38px; padding: 3px 6px 2px; gap: 0; }
+.t-tiles .tile { height: 44px; padding: 3px 6px 3px; gap: 0; }
 .t-tiles .tile .val { font-size: 13px; }
 .t-tiles .tile .unit { font-size: 8px; }
-.t-sub { font-family: var(--mono); font-size: 7px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 9px; }
+.t-sub { font-family: var(--mono); font-size: 8px; line-height: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 10px; }
 .t-view { position: relative; flex: 1; min-height: 0; }
 .t-view .hidden { display: none !important; }
 
