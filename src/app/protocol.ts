@@ -19,7 +19,9 @@ export type MainToWorker =
   | { type: 'learn'; on: boolean }
   | { type: 'learnReset' }
   | { type: 'learnGet' }
-  | { type: 'soiSearch' };
+  | { type: 'soiSearch' }
+  | { type: 'ambient'; pMbar: number; tC: number }
+  | { type: 'damageEnabled'; on: boolean };
 
 export interface SimPerf {
   /** current physics rate in Hz */

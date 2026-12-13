@@ -493,3 +493,19 @@ button { font: inherit; color: inherit; }
   font-size: 16px; padding: 0 8px; transform-origin: left center; /* 16px avoids iOS zoom */
 }
 .mm-msg { font-size: 10px; color: var(--amber); min-height: 12px; }
+
+/* ---------- warning lights (phase 3) ---------- */
+.head { position: relative; }
+button.light { cursor: pointer; }
+.light.flash { color: #1b1404; background: var(--amber); border-color: var(--amber); animation: light-flash 0.4s ease-out; }
+@keyframes light-flash { from { opacity: 1; } to { opacity: 0.25; } }
+.light-pop {
+  position: absolute; top: 34px; z-index: 40; width: 250px; padding: 8px 10px;
+  background: #13161c; border: 1px solid var(--border); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 4px;
+}
+.light-pop.hidden { display: none; }
+.light-pop b { font-family: var(--mono); font-size: 11px; letter-spacing: 0.08em; }
+.light-pop .lp-now { font-size: 11px; color: var(--amber); }
+.light-pop .lp-now.red { color: var(--red); }
+.light-pop .lp-help { font-size: 10px; color: var(--muted); line-height: 1.35; }

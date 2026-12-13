@@ -8,3 +8,9 @@ export const T_AMB = 293.15; // K
 export const DEG = Math.PI / 180;
 export const RPM_TO_RADS = (2 * Math.PI) / 60;
 export const PS_PER_W = 1 / 735.5;
+
+/**
+ * Ambient conditions of the test cell (mutable, set from Settings).
+ * Physics reads these instead of the standard P_AMB/T_AMB reference values.
+ */
+export const AMB = { p: P_AMB, t: T_AMB };

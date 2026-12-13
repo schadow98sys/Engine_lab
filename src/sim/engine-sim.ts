@@ -1,5 +1,5 @@
 import type { EngineDefinition } from '../data/engines/types';
-import { LHV_DIESEL, P_AMB, PS_PER_W, R_AIR, T_AMB } from './constants';
+import { AMB, LHV_DIESEL, PS_PER_W, R_AIR } from './constants';
 import { Dyno, type DynoMode } from './dyno';
 import { DieselEcu, type FuelLimiter } from './ecu/diesel-ecu';
 import { Cylinder, type CylinderContext } from './engine/cylinder';
@@ -8,6 +8,7 @@ import { ThermalModel } from './engine/thermal';
 import { TurboSystem } from './engine/turbo';
 import { lookup2D } from './table';
 import { SoiSearch, VtgLearner } from './tools';
+import { WarningLights, type LightReason } from './warnings';
 
 export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
 
@@ -74,6 +75,24 @@ export interface SimSnapshot {
   learnSeconds: number;
   /** Quick tune SOI search: progress 0..1, -1 = idle */
   qtProgress: number;
+  /** smoke opacity k (1/m), like the AU opacimeter */
+  smokeK: number;
+  /** warning lights in the order of def.warnings.lights: level 0/1/2, flash 0/1, reason */
+  lights: number[];
+  lightFlash: number[];
+  lightReasons: LightReason[];
+  ambientMbar: number;
+  ambientC: number;
+}
+
+/**
+ * Smoke opacity k (1/m) from the trapped lambda. Empirical shape for a DI diesel:
+ * practically clean above λ≈1.6, AU limit (1.5) near λ≈1.2, heavy black smoke below λ≈1.1.
+ */
+export function smokeOpacity(lambda: number): number {
+  if (lambda >= 3) return 0.03;
+  if (lambda >= 1) return 0.03 + 6 * Math.exp(-(lambda - 1) / 0.14);
+  return Math.min(9.5, 6.03 + (1 - lambda) * 20);
 }
 
 function mulberry32(seed: number): () => number {
@@ -102,6 +121,7 @@ export class EngineSim {
   readonly dyno = new Dyno();
   readonly learner: VtgLearner;
   readonly soiSearch: SoiSearch;
+  readonly lights: WarningLights;
   private readonly rng: () => number;
   private readonly ctx: CylinderContext;
   private readonly totalInertia: number;
@@ -117,7 +137,15 @@ export class EngineSim {
   private starterTime = 0;
   glowRemaining = 0;
   pedal = 0;
-  ambientC = T_AMB - 273.15;
+  get ambientC(): number {
+    return AMB.t - 273.15;
+  }
+
+  /** test-cell conditions (Settings): pressure mbar, temperature °C */
+  setAmbient(pMbar: number, tC: number): void {
+    AMB.p = Math.min(1100, Math.max(800, pMbar)) * 100;
+    AMB.t = Math.min(50, Math.max(-20, tC)) + 273.15;
+  }
 
   // cycle-averaged outputs
   private cycleTorqueAcc = 0;
@@ -127,7 +155,7 @@ export class EngineSim {
   /** crank speed low-passed over ~1 cycle (display + governor-like consumers) */
   rpmAvg = 0;
   private pMaxAvg = 50;
-  private tExhAvg = T_AMB;
+  private tExhAvg = AMB.t;
   private lambdaAvg = 99;
   private injPressure = 0;
   private frictionPower = 0;
@@ -135,6 +163,8 @@ export class EngineSim {
   private rateMaxAll = 0;
   /** measured fresh air per cylinder (mg) */
   airMg = 0;
+  /** smoke opacity at the tailpipe (1/m), lagged by the exhaust transport */
+  smokeK = 0;
 
   constructor(def: EngineDefinition, seed = 1) {
     this.def = def;
@@ -155,11 +185,12 @@ export class EngineSim {
     this.totalInertia = def.inertia + this.dyno.inertia;
     this.maxMg = Math.max(...def.ecu.tables['fuel.torque'].v);
     this.ctx = {
-      rpm: 0, pIm: P_AMB, tIm: T_AMB, pEm: P_AMB, ve: 0.9, mg: 0, mgCommand: 0, soiBtdc: 0, pilotSepDeg: 8, egr: 0,
+      rpm: 0, pIm: AMB.p, tIm: AMB.t, pEm: AMB.p, ve: 0.9, mg: 0, mgCommand: 0, soiBtdc: 0, pilotSepDeg: 8, egr: 0,
       wallTempK: 400, misfireTempK: 700, noise: 0,
     };
     this.learner = new VtgLearner(this.ecu.maps.vtg);
     this.soiSearch = new SoiSearch();
+    this.lights = new WarningLights(def);
     this.dyno.pullEnd = def.governor.startRpm;
     this.reset(85);
   }
@@ -174,17 +205,19 @@ export class EngineSim {
     this.keyOn = false;
     this.glowRemaining = 0;
     this.thermal.reset(engineTempC);
-    this.turbo.reset(T_AMB);
+    this.turbo.reset(AMB.t);
     this.ecu.reset();
     this.ecu.soiTrim = 0;
     this.soiSearch.cancel();
     this.torqueCycle = 0;
     this.torqueDisplay = 0;
     this.rpmAvg = 0;
-    this.tExhAvg = T_AMB;
+    this.tExhAvg = AMB.t;
     this.lambdaAvg = 99;
+    this.smokeK = 0;
+    this.lights.reset();
     for (const c of this.cylinders) {
-      c.p = P_AMB;
+      c.p = AMB.p;
       c.closed = false;
       c.hasReport = false;
     }
@@ -310,6 +343,8 @@ export class EngineSim {
         this.rateMaxAll += (r.combustionRateMax - this.rateMaxAll) * 0.25;
       }
     }
+    const smokeTarget = this.lambdaAvg < 50 && rpm > 100 ? smokeOpacity(this.lambdaAvg) : 0;
+    this.smokeK += (smokeTarget - this.smokeK) * Math.min(1, dt / 0.3);
     if (rpm < 30) {
       this.tExhAvg += (thermal.coolant + 273.15 - this.tExhAvg) * Math.min(1, dt / 3);
     }
@@ -353,7 +388,7 @@ export class EngineSim {
     this.rpmAvg += (this.rpm - this.rpmAvg) * Math.min(1, dt / 0.06);
 
     // --- turbo + thermal ---
-    turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, T_AMB, this.ecu.vtgPilot);
+    turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, AMB.t, this.ecu.vtgPilot);
     thermal.step(dt, mFuel * LHV_DIESEL, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
 
     this.time += dt;
@@ -386,6 +421,8 @@ export class EngineSim {
       combRate: new Array<number>(n).fill(0), pEvo: new Array<number>(n).fill(1), misfire: new Array<number>(n).fill(0), load: 0,
       mgActual: 0, airMg: 0, egrPct: 0, pilotSepDeg: 0, injDurationDeg: 0, vtgPilotPct: 0, pMaxBar: 0, combRateMax: 0,
       boostLimitBar: 2.5, boostProtect: false, egtProtect: false, injectorLimit: false, learnOn: false, learnSeconds: 0, qtProgress: -1,
+      smokeK: 0, lights: new Array<number>(this.lights.ids.length).fill(0), lightFlash: new Array<number>(this.lights.ids.length).fill(0),
+      lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20,
     };
     const rpm = this.rpm;
     s.t = this.time;
@@ -399,8 +436,8 @@ export class EngineSim {
     s.torqueNm = tq;
     s.powerPs = Math.max(0, tq * this.omega * PS_PER_W);
     s.mapBarAbs = this.turbo.pIm / 1e5;
-    s.boostBar = (this.turbo.pIm - P_AMB) / 1e5;
-    s.boostTargetBar = this.ecu.boostTargetBar - P_AMB / 1e5;
+    s.boostBar = (this.turbo.pIm - AMB.p) / 1e5;
+    s.boostTargetBar = this.ecu.boostTargetBar - AMB.p / 1e5;
     s.lambda = this.lambdaAvg;
     s.lambdaMin = this.ecu.smokeLambdaMin;
     s.soiBtdc = this.ecu.soiBtdc;
@@ -447,6 +484,25 @@ export class EngineSim {
     s.learnOn = this.learner.on;
     s.learnSeconds = this.learner.seconds;
     s.qtProgress = this.soiSearch.progress;
+    s.smokeK = this.smokeK;
+    s.ambientMbar = AMB.p / 100;
+    s.ambientC = AMB.t - 273.15;
     return s;
+  }
+
+  /** evaluate the warning lights on a fresh snapshot (once per worker tick) and copy them in */
+  updateLights(dt: number, s: SimSnapshot): void {
+    const L = this.lights;
+    L.update(dt, s, this.smokeK);
+    for (let i = 0; i < L.ids.length; i++) {
+      s.lights[i] = L.level[i];
+      s.lightFlash[i] = L.flash[i];
+      const a = L.reasons[i];
+      const b = s.lightReasons[i];
+      b.text = a.text;
+      b.value = a.value;
+      b.limit = a.limit;
+      b.unit = a.unit;
+    }
   }
 }

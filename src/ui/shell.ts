@@ -1,3 +1,4 @@
+import type { EngineDefinition, WarningLightId } from '../data/engines/types';
 import type { AppController, ScreenId } from '../app/controller';
 import type { SimSnapshot } from '../sim/engine-sim';
 import { h, setText, svg, toggleClass } from './dom';
@@ -24,15 +25,19 @@ const NAV: NavDef[] = [
   { id: 'settings', label: 'Settings', icon: ICONS.settings },
 ];
 
-/** Warning light definitions. `na` = not simulated yet (shown dashed, never lit). */
-const LIGHTS = [
-  { id: 'KNOCK', na: '', title: 'Nageln zu hart: Spitzendruck > 185 bar oder Druckanstieg > 12 bar/°KW' },
-  { id: 'LEAN', na: 'Ein Diesel läuft immer mager – die Lampe gibt es nur bei Benzinern', title: '' },
-  { id: 'FUEL', na: '', title: 'Rauch (λ < 1,05) oder Pumpe-Düse-Element am Anschlag' },
-  { id: 'BOOST', na: '', title: 'Überladen oder Ladedruck-Begrenzung greift' },
-  { id: 'HOT', na: '', title: 'Abgas > 820 °C / Kühlmittel > 105 °C oder EGT-Schutz aktiv' },
-  { id: 'LIMIT', na: '', title: 'Abregler oder eine Schutzfunktion nimmt Menge weg' },
-] as const;
+/** What each warning light watches (thresholds come from the engine data). */
+function lightHelp(id: WarningLightId, w: EngineDefinition['warnings']): string {
+  switch (id) {
+    case 'GLOW': return 'Vorglühen beim Kaltstart';
+    case 'SMOKE': return `Rauch (Trübung): gelb > ${w.smokeK[0]} 1/m (AU-Grenze), rot > ${w.smokeK[1]} 1/m`;
+    case 'EGT': return `Abgastemperatur vor Turbo: gelb > ${w.egtC[0]} °C, rot > ${w.egtC[1]} °C`;
+    case 'BOOST': return `Überladen (> ${w.overboostBar[0]} bar über Soll) oder Ladedruck-Begrenzung greift; rot = weit über der Begrenzung`;
+    case 'PRESS': return `Spitzendruck gelb > ${w.pMaxBar[0]} / rot > ${w.pMaxBar[1]} bar, Druckanstieg gelb > ${w.pRiseBarPerDeg[0]} / rot > ${w.pRiseBarPerDeg[1]} bar/°KW`;
+    case 'HOT': return `Kühlmittel gelb > ${w.coolantC[0]} / rot > ${w.coolantC[1]} °C, Öl gelb > ${w.oilC[0]} / rot > ${w.oilC[1]} °C`;
+    case 'LIMIT': return 'Abregler oder Schutzfunktion aktiv; rot = Turbo überdreht';
+    default: return 'Gibt es nur beim Benziner';
+  }
+}
 
 const RUN_TEXT: Record<SimSnapshot['runState'], string> = {
   off: 'OFF', glow: 'GLOW', ready: 'READY', crank: 'CRANK', run: 'RUN',
@@ -58,11 +63,13 @@ export class Shell {
   private readonly minus: HTMLButtonElement;
   private readonly targetVal: HTMLElement;
   private readonly targetUnit: HTMLElement;
-  private overboostTime = 0;
-  private knockTime = 0;
-  private smokeTime = 0;
+  private readonly lightEls: HTMLElement[] = [];
+  private readonly lightPop: HTMLElement;
+  private readonly lightPopTitle: HTMLElement;
+  private readonly lightPopNow: HTMLElement;
+  private readonly lightPopHelp: HTMLElement;
+  private popIndex = -1;
   readonly mapMenu: MapMenu;
-  private lastT = 0;
 
   constructor(app: AppController) {
     this.app = app;
@@ -82,12 +89,20 @@ export class Shell {
 
     // --- header ---
     const lights = h('div.lights');
-    for (const l of LIGHTS) {
-      const e = h('span.light', { text: l.id, title: l.na || l.title });
-      if (l.na) e.classList.add('na');
-      this.lights.set(l.id, e);
+    const w = app.def.warnings;
+    w.lights.forEach((id, i) => {
+      const e = h('button.light', { text: id, title: lightHelp(id, w), onclick: (ev: Event) => { ev.stopPropagation(); this.togglePop(i, e); } });
+      this.lights.set(id, e);
+      this.lightEls.push(e);
       lights.append(e);
-    }
+    });
+    this.lightPopTitle = h('b');
+    this.lightPopNow = h('div.lp-now');
+    this.lightPopHelp = h('div.lp-help');
+    this.lightPop = h('div.light-pop.hidden', { onclick: (ev: Event) => ev.stopPropagation() }, this.lightPopTitle, this.lightPopNow, this.lightPopHelp);
+    document.addEventListener('pointerdown', (ev) => {
+      if (this.popIndex >= 0 && !this.lightPop.contains(ev.target as Node) && !this.lightEls.includes(ev.target as HTMLElement)) this.closePop();
+    });
     this.runEl = h('span.run', { text: 'OFF' });
     this.xrayBtn = h('button.pill-btn', { text: 'X-ray', onclick: () => app.toggleXray(), title: 'Motor durchsichtig: Kolben, Kurbelwelle, Ventile' });
     const viewBtn = h('button.pill-btn', { text: 'View', onclick: () => app.nextView(), title: 'Kameraposition wechseln' });
@@ -97,6 +112,7 @@ export class Shell {
       this.mapMenu.chip,
       h('span.sep-dot'),
       lights,
+      this.lightPop,
       h('span.head-spacer'),
       h('span.slot', { title: 'Motor-Slot 1 (weitere Slots kommen mit der Garage in Phase 4)' }, h('i'), '1'),
       this.runEl,
@@ -183,29 +199,52 @@ export class Shell {
     toggleClass(this.xrayBtn, 'on', app.xray);
   }
 
+  private togglePop(i: number, anchor: HTMLElement): void {
+    if (this.popIndex === i) {
+      this.closePop();
+      return;
+    }
+    this.popIndex = i;
+    const id = this.app.def.warnings.lights[i];
+    setText(this.lightPopTitle, id);
+    setText(this.lightPopHelp, lightHelp(id, this.app.def.warnings));
+    const host = this.lightPop.parentElement!.getBoundingClientRect();
+    const r = anchor.getBoundingClientRect();
+    this.lightPop.style.left = `${Math.max(4, r.left - host.left - 20)}px`;
+    this.lightPop.classList.remove('hidden');
+    if (this.app.snap) this.fillPop(this.app.snap);
+  }
+
+  private closePop(): void {
+    this.popIndex = -1;
+    this.lightPop.classList.add('hidden');
+  }
+
+  private fillPop(s: SimSnapshot): void {
+    const i = this.popIndex;
+    const lvl = s.lights[i] ?? 0;
+    const r = s.lightReasons[i];
+    if (lvl > 0 && r) {
+      const v = Math.abs(r.value) >= 100 ? r.value.toFixed(0) : r.value.toFixed(2);
+      const lim = r.limit ? ` (Grenze ${Math.abs(r.limit) >= 100 ? r.limit.toFixed(0) : r.limit.toFixed(2)} ${r.unit})` : '';
+      setText(this.lightPopNow, `${lvl === 2 ? 'ROT' : 'GELB'}: ${r.text} – ${v} ${r.unit}${lim}`);
+    } else {
+      setText(this.lightPopNow, 'Aus – alles im grünen Bereich');
+    }
+    toggleClass(this.lightPopNow, 'red', lvl === 2);
+  }
+
   /** per-frame update from the latest snapshot */
   update(s: SimSnapshot): void {
-    const dt = Math.max(0, Math.min(0.2, s.t - this.lastT));
-    this.lastT = s.t;
-    // lights
-    const running = s.runState === 'run';
-    const over = s.boostBar > s.boostTargetBar + 0.25 && s.boostBar > 0.3;
-    this.overboostTime = over ? this.overboostTime + dt : 0;
-    const boostOn = this.overboostTime > 0.3 || s.boostProtect;
-    const hot = s.coolantC > 105 || s.egtC > 820 || s.egtProtect;
-    const knock = running && (s.pMaxBar > 185 || s.combRateMax > 12);
-    this.knockTime = knock ? this.knockTime + dt : 0;
-    const smoke = running && s.mgActual > 1 && (s.lambda < 1.05 || s.injectorLimit);
-    this.smokeTime = smoke ? this.smokeTime + dt : 0;
-    toggleClass(this.lights.get('KNOCK')!, 'on', this.knockTime > 0.2);
-    toggleClass(this.lights.get('KNOCK')!, 'red', running && (s.pMaxBar > 220 || s.combRateMax > 16));
-    toggleClass(this.lights.get('FUEL')!, 'on', this.smokeTime > 0.3);
-    toggleClass(this.lights.get('FUEL')!, 'red', running && s.lambda < 0.95);
-    toggleClass(this.lights.get('BOOST')!, 'on', boostOn);
-    toggleClass(this.lights.get('BOOST')!, 'red', s.boostProtect);
-    toggleClass(this.lights.get('HOT')!, 'on', hot);
-    toggleClass(this.lights.get('HOT')!, 'red', s.coolantC > 112 || s.egtC > 850);
-    toggleClass(this.lights.get('LIMIT')!, 'on', running && (s.governorActive || s.limiter === 'protect'));
+    // lights (logic in the worker: src/sim/warnings.ts)
+    for (let i = 0; i < this.lightEls.length; i++) {
+      const e = this.lightEls[i];
+      const lvl = s.lights[i] ?? 0;
+      toggleClass(e, 'on', lvl > 0);
+      toggleClass(e, 'red', lvl === 2);
+      toggleClass(e, 'flash', lvl === 0 && s.lightFlash[i] === 1);
+    }
+    if (this.popIndex >= 0) this.fillPop(s);
 
     // run state
     setText(this.runEl, RUN_TEXT[s.runState]);

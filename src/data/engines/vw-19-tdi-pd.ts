@@ -126,6 +126,22 @@ export const VW_19_TDI_PD: EngineDefinition = {
     soiColdAdvancePerK: 0.04,
   },
 
+  warnings: {
+    lights: ['GLOW', 'SMOKE', 'EGT', 'BOOST', 'PRESS', 'HOT', 'LIMIT'],
+    // AU limit for turbo diesels is 1.5 1/m (newer) / 2.5 1/m (older); visible black smoke from ~3
+    smokeK: [1.5, 3.0],
+    // PD 1.9 TDI: ~800 °C pre-turbine is the usual tuning limit, cast iron manifold/turbine ~850 °C
+    egtC: [780, 850],
+    // series ~150–165 bar at full load; ~185 is a common limit for these pistons/head gaskets
+    pMaxBar: [185, 210],
+    pRiseBarPerDeg: [12, 16],
+    coolantC: [105, 115],
+    oilC: [130, 145],
+    overboostBar: [0.25, 0.3],
+    turboRel: [1.0, 1.08],
+    minOnS: 0.3,
+  },
+
   turbo: {
     inertia: 2.8e-5,
     maxRpm: 215000,

@@ -80,6 +80,7 @@ function tick(): void {
     wallAcc = 0;
   }
   snap = sim.snapshot(snap);
+  sim.updateLights(elapsed, snap);
   if (audioPort) {
     fillFrame(audioFrame, sim, snap);
     audioPort.postMessage(audioFrame);
@@ -96,6 +97,11 @@ function tick(): void {
 self.onmessage = (ev: MessageEvent<MainToWorker>) => {
   const m = ev.data;
   switch (m.type) {
+    case 'ambient':
+      sim.setAmbient(m.pMbar, m.tC);
+      break;
+    case 'damageEnabled':
+      break; // wired with the damage model
     case 'audioPort':
       audioPort = m.port;
       break;

@@ -229,7 +229,7 @@ Popup nach Schaden Stufe 1 und nach Ausfall:
 2. Diesel-Leuchten GLOW, SMOKE, EGT, BOOST, PRESS, HOT, LIMIT: ja.
 3. Korrekturnormen + Umgebung in Settings: ja, Standard EWG 80/1269.
 4. Schaden bleibt nach Neuladen bis Reparieren: ja.
-5. "Auch in Sandbox Schaden" – genaue Bedeutung des Schalters per Entscheidungskarte nachgefragt; bis dahin: Schalter "Schäden an/aus", Standard an.
+5. Schalter "Schäden an/aus" in den Settings, Standard **an** (per Entscheidungskarte bestätigt). Aus = Belastung + Warnungen laufen, nichts geht kaputt.
 6. CSV: Semikolon + Dezimalkomma (deutsches Excel).
 7. Log-Länge 10 min / max. 20 gespeicherte Logs: ja.
 8. Rauch im 3D: ja.

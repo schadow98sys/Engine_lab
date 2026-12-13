@@ -1,3 +1,5 @@
+import type { CorrectionNorm } from '../sim/correction';
+import { loadSetting, saveSetting } from './storage';
 import { AudioEngine } from '../audio/audio-engine';
 import type { EngineDefinition } from '../data/engines/types';
 import type { DynoMode } from '../sim/dyno';
@@ -16,6 +18,16 @@ export interface PullSample {
   mg: number;
   limiter: string;
 }
+
+/** test-cell settings (Settings → Prüfstand & Umgebung), persisted */
+export interface TestCellSettings {
+  pMbar: number;
+  tC: number;
+  norm: CorrectionNorm;
+  damage: boolean;
+}
+
+const TESTCELL_KEY = 'testcell';
 
 export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
 
@@ -41,6 +53,7 @@ export class AppController {
   onSoiResult: ((r: SoiSearchResult) => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private audioRequested = false;
+  testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true };
 
   constructor(def: EngineDefinition) {
     this.def = def;
@@ -64,6 +77,24 @@ export class AppController {
       }
     };
     this.audio.onStateChange = () => this.emit();
+    void loadSetting<TestCellSettings>(TESTCELL_KEY).then((t) => {
+      if (t) this.testCell = { ...this.testCell, ...t };
+      this.applyTestCell();
+      this.emit();
+    });
+  }
+
+  setTestCell(p: Partial<TestCellSettings>): void {
+    this.testCell = { ...this.testCell, ...p };
+    this.applyTestCell();
+    void saveSetting(TESTCELL_KEY, this.testCell);
+    this.emit();
+  }
+
+  private applyTestCell(): void {
+    const t = this.testCell;
+    this.send({ type: 'ambient', pMbar: t.pMbar, tC: t.tC });
+    this.send({ type: 'damageEnabled', on: t.damage });
   }
 
   private recordPull(s: SimSnapshot): void {

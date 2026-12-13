@@ -1,5 +1,5 @@
 import type { EngineDefinition } from '../../data/engines/types';
-import { CP_AIR, CP_EXH, P_AMB, R_AIR, T_AMB } from '../constants';
+import { AMB, CP_AIR, CP_EXH, R_AIR } from '../constants';
 
 /**
  * VTG turbocharger + intercooler + manifolds (0D, quasi-steady with lags).
@@ -11,11 +11,11 @@ export class TurboSystem {
   private energy = 0;
   rpm = 0;
   /** intake manifold (after intercooler) pressure Pa, temperature K */
-  pIm = P_AMB;
-  tIm = T_AMB + 5;
+  pIm = AMB.p;
+  tIm = AMB.t + 5;
   /** exhaust manifold pressure Pa, gas temperature K */
-  pEm = P_AMB;
-  tEm = T_AMB;
+  pEm = AMB.p;
+  tEm = AMB.t;
   /** 0 = vanes closed (max boost), 1 = open */
   vtg = 0.6;
   private vtgI = 0;
@@ -23,7 +23,7 @@ export class TurboSystem {
   turbinePower = 0;
   compressorPower = 0;
   massFlowAir = 0;
-  boostTargetPa = P_AMB;
+  boostTargetPa = AMB.p;
   /** PI part of the VTG position (what the controller adds to the pre-control) */
   get vtgTrim(): number {
     return this.vtgI;
@@ -36,9 +36,9 @@ export class TurboSystem {
   reset(tAmbient: number): void {
     this.energy = 0;
     this.rpm = 0;
-    this.pIm = P_AMB;
+    this.pIm = AMB.p;
     this.tIm = tAmbient;
-    this.pEm = P_AMB;
+    this.pEm = AMB.p;
     this.tEm = tAmbient;
     this.vtg = 0.6;
     this.vtgI = 0;
@@ -59,7 +59,7 @@ export class TurboSystem {
     const pr = 1 + d.prCoeff * nRel * nRel;
     this.compressorPr = pr;
     const icLoss = 0.035e5 * Math.min(1, (mAir / 0.13) ** 2);
-    const pBoost = Math.max(P_AMB * 0.97, P_AMB * pr - icLoss - 0.01e5 * (mAir / 0.13));
+    const pBoost = Math.max(AMB.p * 0.97, AMB.p * pr - icLoss - 0.01e5 * (mAir / 0.13));
     this.pIm += (pBoost - this.pIm) * Math.min(1, dt / 0.05);
     const prExp = Math.pow(pr, 0.2857) - 1;
     const tComp = tAmbient * (1 + prExp / d.compressorEff);
@@ -71,7 +71,7 @@ export class TurboSystem {
     const mExh = mAir + mFuel;
     this.tEm += (tExhIn - this.tEm) * Math.min(1, dt / 0.05);
     const area = d.areaClosed + (d.areaOpen - d.areaClosed) * this.vtg;
-    const pOut = P_AMB + 0.12e5 * Math.min(1.5, (mExh / 0.13) ** 2);
+    const pOut = AMB.p + 0.12e5 * Math.min(1.5, (mExh / 0.13) ** 2);
     const k = (mExh * Math.sqrt(R_AIR * this.tEm)) / area;
     const pEmTarget = Math.sqrt(pOut * pOut + k * k);
     this.pEm += (pEmTarget - this.pEm) * Math.min(1, dt / 0.02);

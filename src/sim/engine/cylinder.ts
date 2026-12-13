@@ -1,5 +1,5 @@
 import type { EngineDefinition } from '../../data/engines/types';
-import { AFR_STOICH_DIESEL, LHV_DIESEL, P_AMB, R_AIR } from '../constants';
+import { AMB, AFR_STOICH_DIESEL, LHV_DIESEL, R_AIR } from '../constants';
 import { CombustionPlan, ignitionDelayMs } from './combustion';
 import { degPerMs as degPerMsOf, injPressure } from './injection';
 import type { CrankGeometry } from './geometry';
@@ -69,7 +69,7 @@ export class Cylinder {
   /** fixed per-cylinder fuel trim (injector tolerance) */
   private readonly trim: number;
 
-  p = P_AMB;
+  p = AMB.p;
   t = 300;
   m = 0;
   closed = false;
@@ -289,6 +289,6 @@ export class Cylinder {
 
   /** gas torque contribution at local angle φ (N·m) */
   torque(phi: number): number {
-    return (this.p - P_AMB) * this.geo.pistonArea * this.geo.leverArm(phi);
+    return (this.p - AMB.p) * this.geo.pistonArea * this.geo.leverArm(phi);
   }
 }

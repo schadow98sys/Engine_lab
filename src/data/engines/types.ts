@@ -22,6 +22,8 @@ export interface SoundProfile {
   reverb: number;
 }
 
+export type WarningLightId = 'GLOW' | 'SMOKE' | 'EGT' | 'BOOST' | 'PRESS' | 'HOT' | 'LIMIT' | 'KNOCK' | 'LEAN' | 'FUEL';
+
 export interface EngineDefinition {
   id: string;
   name: string;
@@ -75,6 +77,30 @@ export interface EngineDefinition {
     tables: Record<string, TableData>;
     /** additional SOI advance when cold, ° per K below 80 °C */
     soiColdAdvancePerK: number;
+  };
+
+  /**
+   * Warning lights: which lights the header shows (in order) and their thresholds.
+   * yellow = warning, red = dangerous. Evaluated in the worker (src/sim/warnings.ts).
+   */
+  warnings: {
+    lights: readonly WarningLightId[];
+    /** smoke opacity k (1/m) */
+    smokeK: [number, number];
+    /** exhaust gas temperature before turbine (°C) */
+    egtC: [number, number];
+    /** peak cylinder pressure (bar) */
+    pMaxBar: [number, number];
+    /** max pressure rise (bar/°CA) */
+    pRiseBarPerDeg: [number, number];
+    coolantC: [number, number];
+    oilC: [number, number];
+    /** overboost above target (bar) → yellow; above the ECU boost limit by this much (bar) → red */
+    overboostBar: [number, number];
+    /** turbo shaft speed relative to maxRpm: yellow, red */
+    turboRel: [number, number];
+    /** condition must hold this long to light up (s); shorter spikes flash */
+    minOnS: number;
   };
 
   turbo: {
