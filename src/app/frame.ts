@@ -18,6 +18,13 @@ export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void
   f[AF.COOLANT] = s.coolantC;
   f[AF.VTG] = s.vtgPos;
   f[AF.PEM] = sim.turbo.pEm / 1e5;
+  const fx = sim.damage.fx;
+  f[AF.KNOCK] = fx.knock;
+  f[AF.KNOCK_CYL] = fx.knockCyl;
+  f[AF.TURBO_GRIND] = fx.turboGrind;
+  f[AF.HISS] = fx.hiss;
+  f[AF.HISS_CYL] = fx.hissCyl;
+  f[AF.FAIL] = sim.damage.failCount;
   for (let i = 0; i < 4; i++) {
     f[AF.COMB_RATE + i] = s.combRate[i] ?? 0;
     f[AF.PEVO + i] = s.pEvo[i] ?? 1;

@@ -131,6 +131,23 @@ export class EngineSynth {
   private readonly whistleJitter: OnePoleLP;
   private readonly turboFreq: Smoother;
 
+  // damage (phase 3): bearing knock, turbo grind, gasket hiss, failure clank
+  private readonly knockRes: Resonator[] = [];
+  private knockExc = 0;
+  private readonly knockAmt: Smoother;
+  private readonly grindAmt: Smoother;
+  private readonly hissAmt: Smoother;
+  private readonly grindBp: Biquad;
+  private readonly grindBp2: Biquad;
+  private grindPhase = 0;
+  private readonly hissHp: Biquad;
+  private hissEnv = 0;
+  private hissTarget = 0;
+  private readonly hissLp: Biquad;
+  private lastFail = -1;
+  private clank = 0;
+  private readonly clankLp: Biquad;
+
   // starter
   private starterPhase = 0;
   private readonly starterLp: Biquad;
@@ -192,6 +209,17 @@ export class EngineSynth {
     this.whooshBp2 = new Biquad(sr).bandpass(3500, 1.2);
     this.whistleJitter = new OnePoleLP(sr).set(3);
 
+    // rod knock: heavy metallic hit, low-mid block modes
+    this.knockRes.push(new Resonator(sr).set(620, 0.012), new Resonator(sr).set(1450, 0.008), new Resonator(sr).set(2900, 0.004));
+    this.knockAmt = s(0.15);
+    this.grindAmt = s(0.3);
+    this.hissAmt = s(0.3);
+    this.grindBp = new Biquad(sr).bandpass(2400, 2.5);
+    this.grindBp2 = new Biquad(sr).bandpass(5200, 3);
+    this.hissHp = new Biquad(sr).highpass(2500, 0.7);
+    this.hissLp = new Biquad(sr).lowpass(7000, 0.7);
+    this.clankLp = new Biquad(sr).lowpass(2500, 0.8);
+
     this.starterLp = new Biquad(sr).lowpass(1800, 0.7);
     this.starterGear = new Biquad(sr).bandpass(2600, 2);
 
@@ -236,6 +264,12 @@ export class EngineSynth {
     this.starter.target = fr[AF.STARTER];
     this.vtg.target = fr[AF.VTG];
     this.pem.target = fr[AF.PEM];
+    this.knockAmt.target = fr[AF.KNOCK];
+    this.grindAmt.target = fr[AF.TURBO_GRIND];
+    this.hissAmt.target = fr[AF.HISS];
+    const fail = fr[AF.FAIL];
+    if (this.lastFail >= 0 && fail > this.lastFail) this.clank = 1;
+    this.lastFail = fail;
   }
 
   private updateTone(depth: number, resonance: number): void {
@@ -295,6 +329,11 @@ export class EngineSynth {
       const gMech = g.mechanical.next();
       const gStarter = g.starter.next();
       const gRev = g.reverb.next();
+      const knockA = this.knockAmt.next();
+      const grindA = this.grindAmt.next();
+      const hissA = this.hissAmt.next();
+      const knockCyl = fr[AF.KNOCK_CYL] | 0;
+      const hissCyl = fr[AF.HISS_CYL] | 0;
 
       // --- crank angle ---
       const dDeg = (rpm * 6) / sr;
@@ -336,6 +375,12 @@ export class EngineSynth {
           this.tickAmp = a;
         }
         if (crossed(prev, phi, ivc) || crossed(prev, phi, evc)) this.valveExc += 0.3 + Math.min(1, rpm / 5000);
+        // worn big-end bearing: the rod slaps at each TDC (load reversal), loudest off-load
+        if (knockA > 0.001 && c === knockCyl && (crossed(prev, phi, 2) || crossed(prev, phi, 362))) {
+          this.knockExc += knockA * (0.55 + 0.45 * (1 - load)) * (0.6 + 0.4 * Math.min(1, rpm / 2500)) * (0.9 + 0.2 * Math.abs(this.noise2.next()));
+        }
+        // leaking head gasket: gas blows out during the power stroke of that cylinder
+        if (hissA > 0.001 && c === hissCyl && crossed(prev, phi, 6)) this.hissTarget = hissA * (0.4 + 0.6 * load);
       }
 
       // --- exhaust pulses into runners ---
@@ -418,6 +463,40 @@ export class EngineSynth {
       const whoosh = (this.whooshBp1.process(wn) + 0.6 * this.whooshBp2.process(wn)) *
         (0.35 * Math.max(0, airN) * (0.3 + boost) + 0.25 * boost * Math.max(0, 1 - load)) * 0.8;
 
+      // --- damage ---
+      let dmg = 0;
+      {
+        const kIn = this.knockExc;
+        this.knockExc = 0;
+        dmg += (this.knockRes[0].process(kIn) + 0.7 * this.knockRes[1].process(kIn) + 0.4 * this.knockRes[2].process(kIn)) * 0.9;
+        if (grindA > 0.001) {
+          // damaged turbo: whine at the shaft frequency (imbalance) + rough grinding band noise
+          const fs = Math.min(8000, trpm / 60);
+          this.grindPhase += fs / sr;
+          if (this.grindPhase >= 1) this.grindPhase -= 1;
+          const rough = 0.6 + 0.4 * Math.sin(2 * Math.PI * this.grindPhase * 0.25);
+          const gn = this.noise2.next();
+          const whine = Math.sin(2 * Math.PI * this.grindPhase) * Math.min(1, trpm / 60000);
+          dmg += grindA * (whine * 0.06 + (this.grindBp.process(gn) * 0.5 + this.grindBp2.process(gn) * 0.3) * rough * (0.25 + Math.min(1, trpm / 80000)) * 0.7);
+        } else {
+          this.grindBp.process(0);
+          this.grindBp2.process(0);
+        }
+        // gas jet: soft attack (~3 ms), decay ~17 ms – no clicks
+        this.hissEnv += (this.hissTarget - this.hissEnv) * (330 / sr);
+        this.hissTarget *= 1 - 60 / sr;
+        if (this.hissEnv > 1e-5 || this.hissTarget > 1e-5) {
+          dmg += this.hissLp.process(this.hissHp.process(this.noise.next())) * this.hissEnv * 1.6;
+        } else this.hissLp.process(this.hissHp.process(0));
+        if (this.clank > 1e-4) {
+          // failure: a heavy metallic crash once
+          const x = this.clank;
+          this.knockExc += x * 0.04;
+          dmg += this.clankLp.process(this.noise.next()) * x * 0.5;
+          this.clank *= 1 - 8 / sr; // ~125 ms
+        } else this.clankLp.process(0);
+      }
+
       // --- starter ---
       let st = 0;
       if (starter > 0.001) {
@@ -434,7 +513,7 @@ export class EngineSynth {
 
       // --- mix ---
       let dry = exh * gExh + nail * gNail + tick * gTick + mech * gMech + intake * gIntake +
-        whistle * gWhistle + whoosh * gWhoosh + st * gStarter;
+        whistle * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech;
       dry = this.dc.process(dry);
       this.room.process(dry * 0.25);
       const m = gMaster * fade;

@@ -72,7 +72,15 @@ export const AF = {
   COMB_RATE: 15, // + cylinder index (4)
   PEVO: 19, // + cylinder index (4)
   MISFIRE: 23, // + cylinder index (4)
-  SIZE: 27,
+  /** damage sounds (phase 3) */
+  KNOCK: 27,
+  KNOCK_CYL: 28,
+  TURBO_GRIND: 29,
+  HISS: 30,
+  HISS_CYL: 31,
+  /** counter: increments on every fatal failure (clank) */
+  FAIL: 32,
+  SIZE: 33,
 } as const;
 
 /** Messages from main thread to the worklet (sound profile changes, analysis). */
