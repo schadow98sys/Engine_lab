@@ -1,6 +1,6 @@
 # Plan Phase 2 – Tune-Screen (Diesel-Kennfelder) + neues 3D-Modell
 
-Stand: 2026-12-13 · Status: **Entwurf, wartet auf Florians OK** (kein Code vor dem OK)
+Stand: 2026-12-13 · Status: **OK von Florian am 2026-12-13**, Antworten siehe §10
 
 Grundlage: `SPEC.md`, `CLAUDE.md`, Referenzen `reference/ref-844x390-tune-grid.png`,
 `reference/ref-844x390-tune-3d.png`, `reference/ref-844x390-dyno.png`.
@@ -252,9 +252,9 @@ auf dem man jedes Bauteil erkennt und das neben der Referenz nicht billig aussie
   ACES/AgX-Tone-Mapping, **weiche Schatten** (PCFSoft, eine Schattenlampe, kleiner Map-Ausschnitt),
   **Ambient Occlusion**: gebacken in Vertex-Farben bzw. Kontaktschatten-Decals (billig);
   Screen-Space-AO (N8AO, ISC-Lizenz) nur in Qualitätsstufe „Hoch“.
-- **Grafik-Qualität** in Settings: Auto / Hoch / Mittel / Niedrig. Auto misst die fps und stuft
-  runter (Schatten aus → AO aus → Pixel-Ratio runter), damit das iPhone flüssig bleibt.
-- Budget iPhone (Mittel): ≤ 150 Draw Calls (Instancing für Schrauben/Rippen), ≤ 250 k Dreiecke,
+- **Grafik-Qualität: immer Hoch** (Florians Entscheidung, kein Umschalter). fps werden gemessen
+  und im Statusbericht ehrlich genannt.
+- Budget iPhone: ≤ 150 Draw Calls (Instancing für Schrauben/Rippen), ≤ 250 k Dreiecke,
   Schatten-Map 1024, Pixel-Ratio max 2.
 - **X-ray**: wie bisher über `shell_*`-Knoten; Hülle transparent + Fresnel-Kante, Innenleben
   bleibt opak. Schatten in X-ray aus.
@@ -309,3 +309,16 @@ iterieren. Ehrlich im Statusbericht, wo es noch abweicht.
 8. **3D**: prozedurale Überarbeitung wie in 6.2/6.3 jetzt, GLB-Hybrid nur wenn du später ein Modell lieferst?
 9. **Grafik-Qualität** Auto/Hoch/Mittel/Niedrig in Settings – ok?
 10. **Ladedruck** in Tabellen absolut (bar abs, wie im echten Steuergerät), in den Kacheln relativ – oder überall relativ?
+
+## 10. Antworten Florian (2026-12-13)
+
+1. PD-Dauer bestimmt die Ist-Menge: **ja**.
+2. Pilot-Abstand als eigene Tabelle: **ja**.
+3. AGR-Physik neu: **ja**.
+4. „Serie“ schreibgeschützt, Änderungen in Kopie: **ja**.
+5. Max. 14×11 Zellen, ≥ 36×22 px: **ja**.
+6. Quick tune / Fix from pull / Apply learn wie §3.1: **ja**.
+7. Warnleuchten wie §5, LEAN beim Diesel aus: **ja**.
+8. 3D jetzt prozedural, GLB nur falls später geliefert: **ja**.
+9. Grafik-Qualität: **kein Umschalter, immer Hoch**.
+10. Ladedruck: **absolut und relativ** → Tabellen in bar abs, Kacheln zeigen relativ groß + absolut klein daneben.
