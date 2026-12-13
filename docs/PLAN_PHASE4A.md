@@ -1,6 +1,6 @@
 # Plan Phase 4a: Motor-Builder + Diesel-Familie
 
-Status: **Entwurf, wartet auf Florians OK** (kein Code vor dem OK).
+Status: **OK von Florian 2026-12-14** (Antworten §10). Umsetzung zuerst 4a.1.
 
 Ziel: Neben dem 1.9 TDI gibt es vier weitere Diesel. Jeder klingt hörbar anders, hat sein eigenes Getriebe und eigene Fahrzeugdaten für die Rolle. Dazu kommen eine Garage (Slots), ein Builder für eigene Diesel und als erster Schritt die Grundlage für Verschleiß und Wartung (für die spätere Phase Service).
 
@@ -154,3 +154,14 @@ Gebaut wird in Schritten mit Live-Kennzahlen (Hubraum, Verdichtung, Zündabstän
 7. **3D der neuen Motoren:** Ist es okay, dass sie aus dem Generator kommen und anfangs schlichter sind als das handgebaute 1.9-Modell? Alternativ baue ich zuerst den 3.0 V6 von Hand so detailliert wie den 1.9. Das kostet aber deutlich mehr Zeit.
 8. **Hörproben:** Willst du pro Motor kurze WAV-Dateien (Leerlauf, Gasstoß, Pull) in den Projektdateien zum Vergleichen?
 9. **Startmotor:** Beim ersten Öffnen weiterhin der 1.9 TDI, danach der zuletzt geladene Slot?
+
+---
+
+## 10. Antworten Florian (2026-12-14)
+
+1. Ja, Phase wird geteilt: **4a.1** = Zustand-Architektur + 4 Diesel + Garage, **4a.2** = Builder + 3D-Generator-Feinschliff.
+2. Ja, 2.0 TDI = EA288, 150 PS, CR Magnetventil.
+3. Ja, 4.0 TDI mit echten 8-Gang-Übersetzungen, geschaltet wie „ohne Kupplung“; Automatik bleibt später.
+4. Ja, 2.5/3.0/4.0 als quattro auf der Allrad-Rolle.
+
+Fragen 5–9 nicht beantwortet → umgesetzt wie vorgeschlagen (jederzeit änderbar): km nur auf der Rolle, Stunden immer, Zeitraffer erst in Phase 5; Builder Reihe + V nur Diesel; neue Motoren aus dem 3D-Generator; WAV-Hörproben ja; Start = zuletzt geladener Slot (erstes Mal 1.9 TDI).
