@@ -10,18 +10,19 @@ interface NavDef {
   label: string;
   icon: string;
   /** phase in which the screen arrives; undefined = available now */
-  phase?: number;
+  phase?: string;
 }
 
 const NAV: NavDef[] = [
-  { id: 'garage', label: 'Garage', icon: ICONS.garage, phase: 4 },
+  { id: 'garage', label: 'Garage', icon: ICONS.garage, phase: '4a' },
   { id: 'tune', label: 'Tune', icon: ICONS.tune },
   { id: 'dyno', label: 'Dyno', icon: ICONS.dyno },
   { id: 'logs', label: 'Logs', icon: ICONS.logs },
-  { id: 'sound', label: 'Sound Lab', icon: ICONS.sound, phase: 5 },
-  { id: 'builder', label: 'Builder', icon: ICONS.builder, phase: 4 },
-  { id: 'learn', label: 'Learn', icon: ICONS.learn, phase: 6 },
-  { id: 'career', label: 'Career', icon: ICONS.career, phase: 6 },
+  { id: 'service', label: 'Service', icon: ICONS.service, phase: '5' },
+  { id: 'sound', label: 'Sound Lab', icon: ICONS.sound, phase: '6' },
+  { id: 'builder', label: 'Builder', icon: ICONS.builder, phase: '4a' },
+  { id: 'learn', label: 'Learn', icon: ICONS.learn, phase: '7' },
+  { id: 'career', label: 'Career', icon: ICONS.career, phase: '7' },
   { id: 'settings', label: 'Settings', icon: ICONS.settings },
 ];
 
@@ -135,7 +136,7 @@ export class Shell {
       lights,
       this.lightPop,
       h('span.head-spacer'),
-      h('span.slot', { title: 'Motor-Slot 1 (weitere Slots kommen mit der Garage in Phase 4)' }, h('i'), '1'),
+      h('span.slot', { title: 'Motor-Slot 1 (weitere Slots kommen mit der Garage in Phase 4a)' }, h('i'), '1'),
       this.runEl,
       this.standSeg(),
       this.xrayBtn,

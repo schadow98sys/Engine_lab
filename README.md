@@ -113,9 +113,12 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [x] Phase 2: Tune-Screen, Maps, neuer 3D-Motor.
 - [x] Phase 3: Logs, Dyno-Sheet, Warnleuchten, Schadensmodell.
 - [x] Phase 3b: Getriebe (5-Gang, Kupplung) + Rollenprüfstand (Radleistung, Pull im Gang).
-- [ ] Phase 4: Garage (mehrere Motoren, wischbare Slot-Karten, Laden/Duplizieren/Löschen, JSON-Export von Motoren & Maps), Builder, alle Preset-Motoren.
-- [ ] Phase 5: Sample-Schicht (Ordnerstruktur + Metadaten-JSON, Platzhalter + Liste benötigter Aufnahmen), Sound Lab, Hörpositionen.
-- [ ] Phase 6: Learn, Career.
+- [ ] Phase 4a: Motor-Builder + Diesel-Familie (2.0 TDI R4, 2.5 TDI V6, 3.0 TDI V6, 4.0 TDI V8), Garage; Grundlage für Verschleiß/Betriebsstunden/Ölzustand.
+- [ ] Phase 4b: Benziner-Basis (1.8T 20V, 2.0 R4 Turbo DI, 2.5 R5 Turbo, 3.0 R6 Turbo, 1.0 R3 Turbo).
+- [ ] Phase 4c: Exoten (Boxer-4, Boxer-6, V8 Crossplane/Flatplane/Twin-Turbo, V10, V12, Wankel, Motorrad-R4, Einzylinder, V2).
+- [ ] Phase 5: Service (Wartung + Diagnose).
+- [ ] Phase 6: Sample-Schicht, Sound Lab, Hörpositionen.
+- [ ] Phase 7: Learn, Career.
 
 ### Offene Punkte aus Phase 1
 - [ ] Klang nach Gehör abstimmen (Sound-Debug-Panel → JSON → Klangprofil). Technisch geprüft, aber noch von niemandem angehört.
@@ -127,7 +130,7 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] Turbo-Kennfelder sind vereinfacht (Druckverhältnis aus Wellendrehzahl, keine Pumpgrenze).
 
 ### Offene Punkte aus Phase 2
-- [ ] Benziner-Tabellen sind als Struktur da (`src/sim/maps/petrol-tables.ts`), kommen aber erst mit einem Benzin-Motor (Phase 4) ins UI.
+- [ ] Benziner-Tabellen sind als Struktur da (`src/sim/maps/petrol-tables.ts`), kommen aber erst mit einem Benzin-Motor (Phase 4b) ins UI.
 - [ ] „Apply learn“ gibt es nur für die VTG-Vorsteuerung. Leerlauf-Lernen fällt weg, weil die Leerlauf-Tabelle eine Solldrehzahl ist (der Regler gleicht selbst aus).
 - [ ] Rauch-abhängiger Klang (Ruß bei zu fett) ist nicht modelliert; zu fett sieht man an λ, Trübung, SMOKE-Leuchte und Rauch im 3D.
 - [ ] Liegt der Ladedruck-Sollwert über dem, was der Lader schafft, pendelt der Ladedruckschutz (Leuchte BOOST) – physikalisch so gewollt, aber etwas nervös.

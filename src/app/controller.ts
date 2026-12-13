@@ -53,7 +53,7 @@ interface SavedDamage {
   reports: DamageReport[];
 }
 
-export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
+export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'service' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
 
 /**
  * Glue between UI, simulation worker and audio. UI code only talks to this class.
