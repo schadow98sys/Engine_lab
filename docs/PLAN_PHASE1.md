@@ -1,6 +1,6 @@
 # Plan Phase 1 – Grundgerüst + 1.9 TDI
 
-Status: **Entwurf, wartet auf Florians OK.** Noch kein Code.
+Status: **Freigegeben von Florian am 2026-12-13.** Antworten auf die Rückfragen siehe Abschnitt 9.
 
 Phase 1 laut `SPEC.md`: *UI-Layout, Navigation, ein Motor (1.9 TDI) mit Physik, Dyno und Synthese-Sound.*
 Dazu (aus den Regeln): GitHub-Actions-Deploy auf GitHub Pages, Playwright-Screenshot-Check 844×390, README mit Bedienung + TODO-Liste.
@@ -219,6 +219,22 @@ Zusätzlich als **PWA** (Manifest, Querformat, `display: fullscreen`): "Zum Home
 7. Audio-Worklet + Schichten + Klick-Tests
 8. README (Bedienung + TODO-Liste), Deploy, finale Screenshots + ehrlicher Statusbericht
 
-## 9. Offene Rückfragen
+## 9. Entscheidungen (Antworten von Florian, 2026-12-13)
 
-Siehe Nachricht im Projekt-Thread; Antworten werden hier nachgetragen.
+1. Motor: **1.9 TDI PD 105 PS** (77 kW, 250 Nm, BKC/BXE-Klasse).
+2. Branding: **Engine Lab** mit eigenem Logo. Aus den Referenzen nur Look & Layout.
+3. Nicht gebaute Screens: **ausgegraut in der Nav mit "Phase X"**, nicht klickbar.
+4. Dyno-Sheet erst Phase 3; in Phase 1 bekommt das 3D-Modell den Platz.
+5. Warnleuchten: nur echt verdrahtete aktiv (LIMIT, HOT, BOOST), Rest deaktiviert dargestellt.
+6. Diesel-Anzeigen: Wideband zeigt **Lambda**, "Timing" = **Spritzbeginn**, Knock-Kachel wird beim Diesel zu **Einspritzmenge mg/Hub**.
+7. Einheiten: **PS** und **bar** (statt hp/psi). Nm, °C, ° bleiben.
+8. 3D-Modell prozedural aus Code.
+9. Keine eigene TDI-Aufnahme vorhanden → Klangbeurteilung durch Florian per Ohr.
+10. PWA ("Zum Home-Bildschirm") für Vollbild: ja.
+
+## 10. Zusätzliche Anforderungen für Phase 1 (Florian, 2026-12-13)
+
+1. **Sound-Debug-Panel** (im Settings-Screen, der in Phase 1 dafür freigeschaltet wird): Regler für alle Klangschichten – Nageln, PD-Ticken, Turbo-Pfeifen, Turbo-Schnaufen, Auspuff-Tiefe/Resonanz, Mechanik, Hall. Änderungen live hörbar, Export (und Import) als JSON, damit gute Einstellungen ins Klangprofil in `data/engines/` übernommen werden können.
+2. **Aufnahme-Vergleich:** Upload einer echten Aufnahme (Leerlauf, Gasstoß). Analyse per FFT: Spektrum, Grundfrequenz, Motorordnungen (Drehzahl wird aus der dominanten 2. Ordnung geschätzt oder manuell vorgegeben). Dieselbe Analyse auf die Synthese (offline gerendert bei gleicher Drehzahl/Last). Ergebnis: Überlagerung beider Spektren + Text, wo es abweicht (z. B. "4. Ordnung in der Aufnahme +6 dB stärker", "Höhen 2–5 kHz in der Synthese zu leise").
+3. **3D austauschbar gegen GLB:** Sim und X-ray hängen nur an einer Schnittstelle `EngineVisual` (Methoden wie `setCrankAngle`, `setXray`, Ankerpunkte für Kolben/Pleuel/Kurbelwelle/Nocke/Ventile). Prozedurales Modell und späterer GLB-Loader implementieren beide diese Schnittstelle; ein GLB muss nur benannte Knoten liefern (z. B. `piston_1`, `crank`) – Namenskonvention wird dokumentiert.
+4. **Physik-Performance:** Der Worker misst laufend, wie viel Echtzeit ein Simulationsschritt kostet (Auslastung pro Sekunde). Liegt die Auslastung über ~60 %, wird die Rate stufenweise gesenkt (20 → 15 → 10 → 7,5 kHz), unter ~30 % wieder angehoben. Die aktuelle Rate und Auslastung sind im Settings-Screen sichtbar. Messung auf dem iPhone selbst kann ich nur über diese Anzeige machen – du liest den Wert ab.

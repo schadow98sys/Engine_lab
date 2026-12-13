@@ -15,7 +15,7 @@ Diese Regeln gelten immer. Die vollständige Spezifikation steht in `SPEC.md` �
   - `reference/ref-844x390-*.png` = auf 844×390 skaliert, direkt vergleichbar mit Playwright-Screenshots.
 - Ziel-Viewport: iPhone quer, **844×390** CSS-px (Safe-Areas beachten). Desktop muss ebenfalls laufen.
 - Dunkles UI (fast schwarz), dezente Ränder, abgerundete Panels, technischer Look – **kein Arcade-Look**.
-- Zahlen in Monospace, Einheiten klein daneben (hp, Nm, kPa, °, °C, psi).
+- Zahlen in Monospace, Einheiten klein daneben (PS, Nm, bar, kPa, °, °C – Florian will PS und bar statt hp/psi).
 - Layout: linke Navigation, Kopfzeile (Motorname, Map, Warnleuchten, Slot, RUN, X-ray, View), rechte Bedienleiste (KEY, START/STOP, Dyno-Modus, Ziel-Drehzahl, Gas-Slider 0/50/WOT).
 - Kein fremdes Branding übernehmen (Name/Logo aus den Referenzen), nur Look & Layout.
 
