@@ -150,6 +150,11 @@ export class DamageModel {
   /** load D per part (0 … 2) */
   readonly load: Float64Array;
   readonly stage: Uint8Array;
+  /**
+   * slow wear per part (0 … 1) from the persistent engine state (Phase 4a foundation). Acts as a
+   * pre-load: the stage follows acute load + wear. Stays 0 until the Service phase lets parts age.
+   */
+  readonly wear: Float64Array;
   /** seconds above the onset per part, worst moment */
   private readonly overTime: Float64Array;
   private readonly worst: Worst[];
@@ -179,6 +184,7 @@ export class DamageModel {
     const np = this.parts.length;
     this.load = new Float64Array(np);
     this.stage = new Uint8Array(np);
+    this.wear = new Float64Array(np);
     this.overTime = new Float64Array(np);
     this.worst = this.parts.map(() => ({ value: 0, rpm: 0, mg: 0, soi: 0, egt: 0, pmax: 0, boost: 0, torque: 0, coolant: 0, oil: 0 }));
     this.pistonTemp = new Float64Array(this.n).fill(90);
@@ -230,6 +236,11 @@ export class DamageModel {
     }
     this.failureText = failureText;
     this.applyEffects();
+  }
+
+  /** set wear from the engine state (by part id); unknown ids are ignored */
+  setWear(byId: Readonly<Record<string, { wear: number }>>): void {
+    for (let i = 0; i < this.parts.length; i++) this.wear[i] = Math.min(1, Math.max(0, byId[this.parts[i].id]?.wear ?? 0));
   }
 
   get maxLoadPct(): number {
@@ -362,10 +373,11 @@ export class DamageModel {
     // --- stages ---
     for (let i = 0; i < this.parts.length; i++) {
       if (this.load[i] > 2.2) this.load[i] = 2.2;
-      const want = this.load[i] >= 2 ? 2 : this.load[i] >= 1 ? 1 : 0;
+      const eff = this.load[i] + this.wear[i];
+      const want = eff >= 2 ? 2 : eff >= 1 ? 1 : 0;
       if (!this.enabled) {
         // sandbox: loads + warnings run, but nothing breaks (cap just below damage)
-        if (this.load[i] > 0.99) this.load[i] = 0.99;
+        if (this.load[i] + this.wear[i] > 0.99) this.load[i] = Math.max(0, 0.99 - this.wear[i]);
         continue;
       }
       if (want > this.stage[i]) {

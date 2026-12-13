@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 import { fillFrame } from '../app/frame';
 import { AF, SIM_RATES, type MainToWorker, type SimPerf, type WorkerToMain } from '../app/protocol';
-import { VW_19_TDI_PD } from '../data/engines/vw-19-tdi-pd';
+import { defForSlot } from '../data/engines';
+import type { EngineDefinition } from '../data/engines/types';
 import { EngineSim, type SimSnapshot } from './engine-sim';
 import { channelsFor } from './log-channels';
 import { LogRecorder } from './log-recorder';
@@ -9,13 +10,24 @@ import { PullRecorder } from './pull-recorder';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-const sim = new EngineSim(VW_19_TDI_PD);
+// created by the 'init' message (always the first message from the main thread)
+let def: EngineDefinition;
+let sim: EngineSim;
 let audioPort: MessagePort | null = null;
 const audioFrame = new Float32Array(AF.SIZE);
-let snap: SimSnapshot = sim.snapshot();
-const logRec = new LogRecorder(channelsFor(VW_19_TDI_PD.fuel, !!VW_19_TDI_PD.drivetrain));
-const pullRec = new PullRecorder(sim.geo.displacement * VW_19_TDI_PD.cylinders * 1000, VW_19_TDI_PD.cylinders);
-pullRec.tyreRadius = VW_19_TDI_PD.drivetrain?.tyreRadius ?? 0.3;
+let snap: SimSnapshot;
+let logRec: LogRecorder;
+let pullRec: PullRecorder;
+
+function init(baseId: string, slotId: string, name: string): void {
+  def = defForSlot(baseId, slotId, name);
+  sim = new EngineSim(def);
+  snap = sim.snapshot();
+  logRec = new LogRecorder(channelsFor(def.fuel, !!def.drivetrain));
+  pullRec = new PullRecorder(sim.geo.displacement * def.cylinders * 1000, def.cylinders);
+  pullRec.tyreRadius = def.drivetrain?.tyreRadius ?? 0.3;
+  setInterval(tick, 4);
+}
 
 // --- adaptive rate ---
 let rateIndex = 0;
@@ -98,7 +110,7 @@ function tick(): void {
     const msg: WorkerToMain = { type: 'pullRun', run };
     self.postMessage(msg);
   }
-  const block = logRec.sample(snap, VW_19_TDI_PD.warnings.lights);
+  const block = logRec.sample(snap, def.warnings.lights);
   if (block) {
     const msg: WorkerToMain = { type: 'log', block };
     self.postMessage(msg, [block.data.buffer]);
@@ -118,7 +130,17 @@ function tick(): void {
 
 self.onmessage = (ev: MessageEvent<MainToWorker>) => {
   const m = ev.data;
+  if (m.type === 'init') {
+    init(m.baseId, m.slotId, m.name);
+    return;
+  }
+  if (!sim) return;
   switch (m.type) {
+    case 'engineState':
+      sim.usage.hours = m.hours;
+      sim.usage.km = m.km;
+      sim.damage.setWear(m.parts);
+      break;
     case 'ambient':
       sim.setAmbient(m.pMbar, m.tC);
       break;
@@ -213,4 +235,3 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
   }
 };
 
-setInterval(tick, 4);

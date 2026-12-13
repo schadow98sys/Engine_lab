@@ -11,6 +11,7 @@ import { SoiSearch, VtgLearner } from './tools';
 import { WarningLights, type LightReason } from './warnings';
 import { DamageModel, type DamageInputs } from './damage';
 import { Drivetrain, type PullPhase, type RollerMode, type ShiftMode, type Stand } from './drivetrain';
+import { UsageCounter } from './state/engine-state';
 
 export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
 
@@ -102,6 +103,9 @@ export interface SimSnapshot {
   waterSmoke: number;
   /** engine stalled (counter, increments on every stall) */
   stallCount: number;
+  /** persistent engine state counters (Phase 4a): operating hours, km on the roller */
+  hours: number;
+  odometerKm: number;
   // --- roller dyno / drivetrain (Phase 3b) ---
   stand: Stand;
   hasDrivetrain: boolean;
@@ -175,6 +179,8 @@ export class EngineSim {
   readonly damage: DamageModel;
   /** clutch + gearbox + roller dyno (only for engines with drivetrain data) */
   readonly drive: Drivetrain | null;
+  /** operating hours (engine running) and km (roller only) for the persistent engine state */
+  readonly usage = new UsageCounter();
   /** engine was running since the last start (for stall detection) */
   private everRan = false;
   stallCount = 0;
@@ -496,6 +502,7 @@ export class EngineSim {
       }
     }
     this.crank = newCrank;
+    this.usage.step(dt, this.runState === 'run', this.drive ? this.drive.speedKmh : 0, !!this.drive && this.drive.stand === 'roller');
 
     // cycle-averaged brake torque of the engine (what the dyno would measure in steady state)
     this.cycleTorqueAcc += (gasTorque - frictionTorque) * dDeg;
@@ -638,7 +645,7 @@ export class EngineSim {
       lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20, damageMaxPct: 0,
       damageLoad: new Array<number>(this.damage.parts.length).fill(0), damageStage: new Array<number>(this.damage.parts.length).fill(0),
       seized: false, damageEnabled: true, pistonTempC: new Array<number>(n).fill(20), oilSmoke: 0, waterSmoke: 0,
-      stallCount: 0, stand: 'engine', hasDrivetrain: !!this.drive, rollerMode: 'road', shiftMode: 'auto', gear: 0, pullGear: 4,
+      stallCount: 0, hours: 0, odometerKm: 0, stand: 'engine', hasDrivetrain: !!this.drive, rollerMode: 'road', shiftMode: 'auto', gear: 0, pullGear: 4,
       clutchPedal: 0, clutchLocked: false, slipPct: 0, clutchTempC: 40, clutchTorqueNm: 0, speedKmh: 0, targetKmh: 60, wheelOmega: 0,
       wheelNm: 0, wheelPs: 0, rollerPhase: '', rollerPullFinished: false, coastC0: 0, coastC1: 0, coastValid: false,
       grindCount: 0, shiftHint: '', shiftHintCount: 0, damagedGear: 0, gearWhine: 0,
@@ -717,6 +724,8 @@ export class EngineSim {
     s.oilSmoke = D.fx.oilSmoke;
     s.waterSmoke = D.fx.waterSmoke;
     s.stallCount = this.stallCount;
+    s.hours = this.usage.hours;
+    s.odometerKm = this.usage.km;
     s.damagedGear = D.fx.damagedGear;
     s.gearWhine = D.fx.gearWhine;
     const dr = this.drive;

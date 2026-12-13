@@ -25,7 +25,10 @@ export interface SoundProfile {
 export type WarningLightId = 'GLOW' | 'SMOKE' | 'EGT' | 'BOOST' | 'PRESS' | 'HOT' | 'LIMIT' | 'KNOCK' | 'LEAN' | 'FUEL';
 
 export interface EngineDefinition {
+  /** storage key: the garage slot id (a preset's first slot uses the preset id) */
   id: string;
+  /** preset this engine is based on (maps and imports are compatible across slots of one preset) */
+  baseId?: string;
   name: string;
   /** shown in header */
   displayName: string;

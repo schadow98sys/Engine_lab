@@ -7,6 +7,8 @@ import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
 
 export type MainToWorker =
+  | { type: 'init'; baseId: string; slotId: string; name: string }
+  | { type: 'engineState'; hours: number; km: number; parts: Record<string, { wear: number }> }
   | { type: 'audioPort'; port: MessagePort }
   | { type: 'key'; on: boolean }
   | { type: 'start' }

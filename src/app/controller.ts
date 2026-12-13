@@ -9,7 +9,8 @@ import type { EngineDefinition } from '../data/engines/types';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
-import type { DamageEvent } from '../sim/damage';
+import { damageParts, type DamageEvent } from '../sim/damage';
+import { upgradeEngineState, type EngineState } from '../sim/state/engine-state';
 import type { RollerMode, ShiftMode, Stand } from '../sim/drivetrain';
 import { MapManager } from './maps';
 import type { MainToWorker, SimPerf, WorkerToMain } from './protocol';
@@ -104,6 +105,8 @@ export class AppController {
     this.def = def;
     this.audio = new AudioEngine(def, def.sound);
     this.worker = new SimWorker();
+    // must be the first message: the worker builds the engine from it
+    this.send({ type: 'init', baseId: def.baseId ?? def.id, slotId: def.id, name: def.displayName });
     this.maps = new MapManager(def, (m) => this.send(m));
     this.logChannels = channelsFor(def.fuel, !!def.drivetrain);
     this.log = new LogBuffer(this.logChannels.length);
@@ -114,6 +117,7 @@ export class AppController {
         this.snap = d.snap;
         this.perf = d.perf;
         this.recordPull(d.snap);
+        if (this.engineState && performance.now() - this.stateSavedAt > 30000) this.saveEngineState();
         if (this.damageDirty) {
           this.damageDirty = false;
           this.saveDamage();
@@ -153,6 +157,7 @@ export class AppController {
       this.applyTestCell();
       this.emit();
     });
+    void this.loadEngineState();
     void loadSetting<SavedDamage>(this.damageKey).then((d) => {
       this.damageLoaded = true;
       this.damageSavedAt = performance.now();
@@ -162,6 +167,41 @@ export class AppController {
       this.send({ type: 'damageRestore', load: d.load, stage: d.stage, failureText: this.failureText, gearboxGear: d.gearboxGear ?? 0 });
       this.emit();
     });
+  }
+
+  // ---------------------------------------------------------------- persistent engine state (Phase 4a)
+
+  /** km, hours, wear, oil, service history of this slot (no effect on the physics yet) */
+  engineState: EngineState | null = null;
+  private stateSavedAt = 0;
+
+  private get stateKey(): string {
+    return `state:${this.def.id}`;
+  }
+
+  private async loadEngineState(): Promise<void> {
+    const ids = damageParts(this.def).map((p) => p.id);
+    this.engineState = upgradeEngineState(await loadSetting<EngineState>(this.stateKey), this.def.id, ids);
+    const st = this.engineState;
+    const parts: Record<string, { wear: number }> = {};
+    for (const [id, p] of Object.entries(st.parts)) parts[id] = { wear: p.wear };
+    this.send({ type: 'engineState', hours: st.hours, km: st.odometerKm, parts });
+    this.stateSavedAt = performance.now();
+    window.addEventListener('pagehide', () => this.saveEngineState());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.saveEngineState();
+    });
+  }
+
+  /** counters come from the worker; saved every 30 s and when the page is hidden */
+  saveEngineState(): void {
+    const st = this.engineState;
+    const s = this.snap;
+    if (!st || !s) return;
+    st.hours = s.hours;
+    st.odometerKm = s.odometerKm;
+    this.stateSavedAt = performance.now();
+    void saveSetting(this.stateKey, st);
   }
 
   private get damageKey(): string {

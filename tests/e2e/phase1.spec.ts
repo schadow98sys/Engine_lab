@@ -63,6 +63,8 @@ test('disabled screens are not clickable and say which phase they come in', asyn
 test('GLB path: procedural model exported as GLB loads and animates through the same rig', async ({ page }) => {
   const problems = collectConsole(page);
   await page.goto('/');
+  // the app boots after the garage is loaded from IndexedDB (Phase 4a)
+  await page.waitForFunction(() => (window as any).__engineLab);
   const r = await page.evaluate(() => (window as any).__engineLab.glbSelfTest());
   expect(r.pistonsFound).toBe(4);
   expect(r.crankFound).toBe(true);

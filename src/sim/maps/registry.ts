@@ -35,7 +35,7 @@ export function exportMap(def: EngineDefinition, map: MapSet): MapExport {
     const t = def.ecu.tables[spec.id];
     axes[spec.id] = t.y ? { x: [...t.x], y: [...t.y] } : { x: [...t.x] };
   }
-  return { format: 'engine-lab-map', schema: 2, engineId: def.id, name: map.name, axes, tables: { ...map.tables } };
+  return { format: 'engine-lab-map', schema: 2, engineId: def.baseId ?? def.id, name: map.name, axes, tables: { ...map.tables } };
 }
 
 /** Prüft einen Import vollständig. Wirft mit klarer Meldung, nichts wird halb übernommen. */
@@ -44,7 +44,7 @@ export function validateImport(def: EngineDefinition, raw: unknown): { name: str
   const o = raw as Partial<MapExport>;
   if (o.format !== 'engine-lab-map') throw new Error('Das ist keine Engine-Lab-Map.');
   if (o.schema !== 2) throw new Error(`Map-Version ${String(o.schema)} wird nicht unterstützt.`);
-  if (o.engineId !== def.id) throw new Error(`Die Map ist für "${String(o.engineId)}", nicht für ${def.name}.`);
+  if (o.engineId !== def.id && o.engineId !== (def.baseId ?? def.id)) throw new Error(`Die Map ist für "${String(o.engineId)}", nicht für ${def.name}.`);
   if (!o.tables || typeof o.tables !== 'object') throw new Error('Tabellen fehlen.');
   const tables: Record<string, number[]> = {};
   for (const spec of tablesFor(def)) {

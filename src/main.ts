@@ -6,7 +6,8 @@ import '@fontsource/jetbrains-mono/600.css';
 import '@fontsource/jetbrains-mono/700.css';
 import './styles/app.css';
 import { AppController } from './app/controller';
-import { VW_19_TDI_PD } from './data/engines/vw-19-tdi-pd';
+import { defForSlot } from './data/engines';
+import { GarageStore } from './app/garage';
 import { DynoScreen } from './ui/screens/dyno';
 import { LogsScreen } from './ui/screens/logs';
 import { SettingsScreen } from './ui/screens/settings';
@@ -14,7 +15,12 @@ import { TuneScreen } from './ui/screens/tune';
 import { Shell } from './ui/shell';
 import { DamagePanel } from './ui/damage-panel';
 
-const app = new AppController(VW_19_TDI_PD);
+const garage = new GarageStore();
+await garage.load();
+const slot = garage.current;
+const def = defForSlot(slot.baseId, slot.id, slot.name);
+void garage.markLoaded(slot.id);
+const app = new AppController(def);
 const shell = new Shell(app);
 const dyno = new DynoScreen(app);
 const settings = new SettingsScreen(app);
@@ -75,7 +81,7 @@ requestAnimationFrame(frame);
 // test hooks (used by the Playwright checks; harmless in production)
 Object.assign(window, {
   __engineLab: {
-    glbSelfTest: async () => (await import('./render/glb-selftest')).glbSelfTest(VW_19_TDI_PD),
+    glbSelfTest: async () => (await import('./render/glb-selftest')).glbSelfTest(def),
     snapshot: () => app.snap,
     maps: () => ({ active: app.maps.active.name, list: app.maps.maps.map((m) => m.name) }),
     perf: () => app.perf,
