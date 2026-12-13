@@ -134,7 +134,9 @@ export class WarningLights {
     const minOn = this.w.minOnS;
     for (let i = 0; i < this.ids.length; i++) {
       let c = this.condition(i, this.ids[i], s, smokeK);
-      if (this.extra[i] > c) {
+      // ignition off: the whole cluster is dark
+      if (!s.keyOn) c = 0;
+      else if (this.extra[i] > c) {
         c = this.extra[i] as LightLevel;
         if (this.reasons[i].text === '' || c === 2) this.reasons[i].text = 'Bauteil-Belastung kritisch';
       }

@@ -603,3 +603,51 @@ button.light { cursor: pointer; }
 .ds-title { font-size: 11.5px; margin-right: 2px; }
 .dyno-sheet .ds-recbtn { padding: 0 8px; }
 .dyno-sheet { padding: 6px 6px 6px 8px; }
+
+/* ---------- damage report + condition (phase 3) ---------- */
+.tile.tap { cursor: pointer; }
+.tile.word .val { font-size: 12px; letter-spacing: 0.04em; }
+.tile.word .unit { display: none; }
+.dyno-hint.seized { border-color: var(--red); pointer-events: auto; top: 26%; }
+.dyno-hint.seized b { color: var(--red); }
+.dyno-hint .dmg-repair { margin-top: 6px; }
+.dmg-repair { border-color: rgba(255, 107, 91, 0.5); color: var(--red); }
+.dmg-overlay { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(4, 6, 9, 0.55); padding: 8px; }
+.dmg-overlay.hidden { display: none; }
+.dmg-card { width: 100%; max-width: 720px; max-height: 100%; padding: 10px 12px; background: var(--panel-solid); display: flex; flex-direction: column; overflow: hidden; }
+.dmg-view { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.dmg-view.hidden { display: none; }
+.dmg-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dmg-head .pill-btn { height: 26px; font-size: 10.5px; }
+.dmg-head .note { font-size: 10.5px; color: var(--red); }
+.dmg-title { font-size: 13px; font-weight: 600; }
+.dmg-title.fatal { color: var(--red); }
+.dmg-body { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 10px; min-height: 0; }
+.dmg-events { display: flex; flex-direction: column; gap: 6px; overflow-y: auto; max-height: 270px; }
+.dmg-ev { border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; }
+.dmg-ev-t { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; }
+.dmg-ev-t i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dmg-ev-t i.red { background: var(--red); }
+.dmg-ev-t i.amber { background: var(--amber); }
+.dmg-ev-r { font-size: 11px; color: var(--text-2); margin-top: 3px; line-height: 1.35; }
+.dmg-ev-f { font-size: 10.5px; color: var(--red); margin-top: 3px; }
+.dmg-mini-wrap { display: flex; flex-direction: column; gap: 3px; min-height: 0; }
+.dmg-mini-cap { font-size: 10px; color: var(--muted); }
+.dmg-mini { width: 100%; height: 240px; border: 1px solid var(--border-soft); border-radius: 7px; }
+.dmg-legend { font-size: 10.5px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+.dmg-off { color: var(--amber); }
+.dmg-parts { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 14px; overflow-y: auto; }
+.dmg-part { display: grid; grid-template-columns: 118px 1fr 48px 70px; align-items: center; gap: 6px; height: 24px; font-size: 11px; }
+.dmg-label { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dmg-bar { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.dmg-bar i { display: block; height: 100%; width: 0; background: var(--green); border-radius: 3px; }
+.dmg-val { font-family: var(--mono); text-align: right; color: var(--text); }
+.dmg-state { color: var(--muted); font-size: 10.5px; }
+.dmg-part.warn .dmg-bar i { background: var(--amber); }
+.dmg-part.warn .dmg-state { color: var(--amber); }
+.dmg-part.dmg .dmg-bar i, .dmg-part.broken .dmg-bar i { background: var(--red); }
+.dmg-part.dmg .dmg-state, .dmg-part.broken .dmg-state { color: var(--red); }
+@media (max-height: 430px) {
+  .dmg-mini { height: 200px; }
+  .dmg-events { max-height: 230px; }
+}

@@ -9,6 +9,7 @@ import type { EngineDefinition } from '../data/engines/types';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
+import type { DamageEvent } from '../sim/damage';
 import { MapManager } from './maps';
 import type { MainToWorker, SimPerf, WorkerToMain } from './protocol';
 import SimWorker from '../sim/worker.ts?worker';
@@ -32,6 +33,21 @@ export interface TestCellSettings {
 }
 
 const TESTCELL_KEY = 'testcell';
+
+/** one damage event as shown in the report (log time = position in the data log) */
+export interface DamageReport {
+  ev: DamageEvent;
+  logT: number;
+  at: number;
+}
+
+/** persisted per engine until "Reparieren" */
+interface SavedDamage {
+  load: number[];
+  stage: number[];
+  failureText: string;
+  reports: DamageReport[];
+}
 
 export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
 
@@ -57,6 +73,18 @@ export class AppController {
   tuneJump: ((tableId: string, axes: Record<AxisKind, number>) => void) | null = null;
   /** set by the logs screen: switch to live view */
   logsLive: (() => void) | null = null;
+  /** set by the logs screen: pause and put the cursor at a log time */
+  logsAt: ((t: number) => void) | null = null;
+  /** damage events since the last repair (newest last) */
+  damageReports: DamageReport[] = [];
+  /** headline of the failure that stopped the engine ('' = none) */
+  failureText = '';
+  /** set by the UI: a new damage event arrived (opens the report) */
+  onDamage: ((r: DamageReport) => void) | null = null;
+  private damageSavedAt = 0;
+  private damageSavedPct = -1;
+  private damageLoaded = false;
+  private damageDirty = false;
   onLearnData: ((d: { tableId: string; sum: number[]; weight: number[] }) => void) | null = null;
   onSoiResult: ((r: SoiSearchResult) => void) | null = null;
   private readonly listeners = new Set<() => void>();
@@ -82,6 +110,10 @@ export class AppController {
         this.snap = d.snap;
         this.perf = d.perf;
         this.recordPull(d.snap);
+        if (this.damageDirty) {
+          this.damageDirty = false;
+          this.saveDamage();
+        } else this.maybeSaveDamage(d.snap);
         if (this.snap.pullFinished) {
           this.pedal = 0;
           this.send({ type: 'pedal', value: 0 });
@@ -96,6 +128,15 @@ export class AppController {
           if (this.lastMapName !== '') this.log.addEvent({ t: this.log.tLast, kind: 'map', text: `Map: ${name}` });
           this.lastMapName = name;
         }
+      } else if (d.type === 'damage') {
+        const r: DamageReport = { ev: d.ev, logT: d.logT, at: Date.now() };
+        this.damageReports.push(r);
+        if (this.damageReports.length > 30) this.damageReports.shift();
+        if (d.ev.fatal) this.failureText = d.ev.title;
+        // the snapshot with the new stage arrives after this message → save with the next one
+        this.damageDirty = true;
+        this.onDamage?.(r);
+        this.emit();
       } else if (d.type === 'learnData') {
         this.onLearnData?.(d);
       } else if (d.type === 'soiResult') {
@@ -108,6 +149,59 @@ export class AppController {
       this.applyTestCell();
       this.emit();
     });
+    void loadSetting<SavedDamage>(this.damageKey).then((d) => {
+      this.damageLoaded = true;
+      this.damageSavedAt = performance.now();
+      if (!d || !d.load?.length) return;
+      this.damageReports = d.reports ?? [];
+      this.failureText = d.failureText ?? '';
+      this.send({ type: 'damageRestore', load: d.load, stage: d.stage, failureText: this.failureText });
+      this.emit();
+    });
+  }
+
+  private get damageKey(): string {
+    return `damage:${this.def.id}`;
+  }
+
+  /** persist loads every 10 s when they changed noticeably (damage survives a reload) */
+  private maybeSaveDamage(s: SimSnapshot): void {
+    if (!this.damageLoaded) return;
+    const now = performance.now();
+    if (now - this.damageSavedAt < 10000) return;
+    if (Math.abs(s.damageMaxPct - this.damageSavedPct) < 1) return;
+    this.saveDamage();
+  }
+
+  private saveDamage(): void {
+    const s = this.snap;
+    if (!s || !this.damageLoaded) return;
+    this.damageSavedAt = performance.now();
+    this.damageSavedPct = s.damageMaxPct;
+    void saveSetting<SavedDamage>(this.damageKey, {
+      load: s.damageLoad.slice(),
+      stage: s.damageStage.slice(),
+      failureText: this.failureText,
+      reports: this.damageReports,
+    });
+  }
+
+  /** "Reparieren": every part back to new, engine can be started again */
+  repair(): void {
+    this.send({ type: 'repair' });
+    this.damageReports = [];
+    this.failureText = '';
+    this.damageSavedPct = 0;
+    this.damageSavedAt = performance.now();
+    void saveSetting<SavedDamage>(this.damageKey, { load: [], stage: [], failureText: '', reports: [] });
+    this.log.addEvent({ t: this.log.tLast, kind: 'damage', text: 'Repariert' });
+    this.emit();
+  }
+
+  /** jump into the data log at a log time (cursor set, live paused) */
+  openLogsAt(t: number): void {
+    this.setScreen('logs');
+    this.logsAt?.(t);
   }
 
   setTestCell(p: Partial<TestCellSettings>): void {

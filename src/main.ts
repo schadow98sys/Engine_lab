@@ -12,6 +12,7 @@ import { LogsScreen } from './ui/screens/logs';
 import { SettingsScreen } from './ui/screens/settings';
 import { TuneScreen } from './ui/screens/tune';
 import { Shell } from './ui/shell';
+import { DamagePanel } from './ui/damage-panel';
 
 const app = new AppController(VW_19_TDI_PD);
 const shell = new Shell(app);
@@ -19,7 +20,9 @@ const dyno = new DynoScreen(app);
 const settings = new SettingsScreen(app);
 const tune = new TuneScreen(app);
 const logs = new LogsScreen(app);
-shell.main.append(dyno.root, tune.root, logs.root, settings.root);
+const damage = new DamagePanel(app);
+dyno.onCondition = () => damage.showStatus();
+shell.main.append(dyno.root, tune.root, logs.root, settings.root, damage.root);
 document.getElementById('app')!.append(shell.root);
 
 function syncScreens(): void {
@@ -51,6 +54,7 @@ function frame(now: number): void {
   const s = app.snap;
   if (s) {
     shell.update(s);
+    damage.update(s);
     dyno.update(s, now, app.screen === 'dyno');
     tune.update(s, now, app.screen === 'tune');
   }
@@ -72,5 +76,12 @@ Object.assign(window, {
     sceneStats: () => dyno.sceneStats(),
     send: (m: Parameters<typeof app.send>[0]) => app.send(m),
     smokeParticles: () => dyno.smokeParticles(),
+    /** scale/offset/set whole tables of the active map (Serie → copy), for damage tests */
+    tune: (edits: { id: string; mul?: number; add?: number; set?: number }[]) => {
+      for (const e of edits) {
+        const v = app.maps.values(e.id).map((x) => (e.set !== undefined ? e.set : x * (e.mul ?? 1) + (e.add ?? 0)));
+        app.maps.setTable(e.id, v, 'test');
+      }
+    },
   },
 });

@@ -108,6 +108,7 @@ export class LogsScreen {
 
     this.root = h('section.screen.logs', { 'data-screen': 'logs' }, head, this.wrap, this.chanSheet, this.savedSheet, this.toastEl);
     app.logsLive = () => this.goLive();
+    app.logsAt = (t) => this.showAt(t);
     new ResizeObserver(() => this.resize()).observe(this.wrap);
     void loadSetting<string[][]>(`logLanes:${app.def.id}`).then((l) => {
       if (l && Array.isArray(l)) {
@@ -167,6 +168,18 @@ export class LogsScreen {
     this.setCursor(null);
     this.syncButtons();
     this.dirty = true;
+  }
+
+  /** pause the live log and put the cursor at t (e.g. from the damage report) */
+  private showAt(t: number): void {
+    this.goLive();
+    this.live = false;
+    this.zoom = 2;
+    this.windowSec = ZOOMS[this.zoom];
+    this.viewEnd = Math.min(this.buf.tLast, t + 4);
+    this.clampView();
+    this.setCursor(Math.max(this.buf.tFirst, Math.min(this.buf.tLast, t)));
+    this.syncButtons();
   }
 
   private clear(): void {
