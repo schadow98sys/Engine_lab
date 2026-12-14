@@ -41,6 +41,7 @@ export class SettingsScreen {
   private readonly normBtns = new Map<CorrectionNorm, HTMLButtonElement>();
   private damageBtn!: HTMLButtonElement;
   private readonly shiftBtns = new Map<'auto' | 'manual', HTMLButtonElement>();
+  private readonly ronBtns = new Map<number, HTMLButtonElement>();
   private syncAmbient: () => void = () => undefined;
   private frames = 0;
   private fpsT = 0;
@@ -159,6 +160,12 @@ export class SettingsScreen {
       this.shiftBtns.set(m, b);
       shiftSeg.append(b);
     }
+    const ronSeg = h('div.seg.norm-seg');
+    for (const r of [91, 95, 98, 102]) {
+      const b = h('button', { text: `ROZ ${r}`, onclick: () => app.setTestCell({ ron: r }) });
+      this.ronBtns.set(r, b);
+      ronSeg.append(b);
+    }
     const cell = h('section.panel', { 'data-section': 'testcell' },
       h('h2', { text: 'Prüfstand & Umgebung' }),
       h('div.sliders', {},
@@ -168,6 +175,8 @@ export class SettingsScreen {
       h('div.row', {}, h('span.note', { text: 'Korrektur Dyno-Sheet:' }), normSeg),
       h('div.row', {}, h('span.note', { text: 'Schäden:' }), this.damageBtn,
         h('span.note', { text: 'Aus = Belastung und Warnungen laufen weiter, aber nichts geht kaputt.' })),
+      ...(app.def.fuel === 'petrol' ? [h('div.row', {}, h('span.note', { text: 'Sprit:' }), ronSeg,
+        h('span.note', { text: 'Weniger Oktan = klopft früher. Die Klopfregelung nimmt dann Zündung weg und der Motor verliert Leistung.' }))] : []),
       ...(app.def.drivetrain?.transmission === 'automatic' ? [h('div.row', {}, h('span.note', { text: 'Schalten (Rolle):' }),
         h('span.note', { text: `Wandler-Automatik (${app.def.drivetrain.gears.length} Gänge): du schaltest mit ▲/▼, ein Kupplungspedal gibt es nicht. Eigenes Automatik-Schaltprogramm kommt später.` }))] : []),
       ...(app.def.drivetrain && app.def.drivetrain.transmission !== 'automatic' ? [h('div.row', {}, h('span.note', { text: 'Schalten (Rolle):' }), shiftSeg,
@@ -193,6 +202,7 @@ export class SettingsScreen {
     setText(this.damageBtn, t.damage ? 'an' : 'aus (Sandbox)');
     this.damageBtn.classList.toggle('on', t.damage);
     for (const [m, b] of this.shiftBtns) b.classList.toggle('on', m === t.shiftMode);
+    for (const [r, b] of this.ronBtns) b.classList.toggle('on', r === (t.ron ?? 98));
   }
 
   private toggleMute(): void {

@@ -19,6 +19,14 @@ const SWAP: Record<string, [[string, string, string], [string, string, string]]>
   iat: [['IAT', '°C', 'Ladelufttemperatur nach Ladeluftkühler'], ['Kupplung', '°C', 'Temperatur der Kupplungsscheibe (ab ca. 250 °C Verschleiß)']],
 };
 
+/** petrol engines: the diesel-only tiles show spark, injector duty and knock instead (engine dyno) */
+const PETROL: Record<string, [string, string, string]> = {
+  timing: ['Zündung', '° v.OT', 'Zündwinkel, der wirklich zündet (Kennfeld minus Klopfregelung)'],
+  qty: ['Inj duty', '%', 'Einschaltdauer der Einspritzdüsen'],
+  smoke: ['Knock', '°', 'Zündrücknahme der Klopfregelung (größter Zylinder)'],
+};
+const DIESEL_SMOKE: [string, string, string] = ['Smoke', 'm⁻¹', 'Abgastrübung (k-Wert), ab ca. 1,5 m⁻¹ sichtbar schwarz'];
+
 const LEFT_COL = 209 + 6;
 const HINT = '<b>KEY</b> drücken, dann <b>START</b>.<br>Sound startet mit dem ersten Tipp.';
 
@@ -51,7 +59,7 @@ export class DynoScreen {
     wheelOmega: 0,
   };
   private lastFrame = 0;
-  private tileMode: 'engine' | 'roller' = 'engine';
+  private tileMode = '';
   private viewApplied = 0;
 
   constructor(app: AppController) {
@@ -158,21 +166,26 @@ export class DynoScreen {
     const lam = s.lambda;
     const lean = lam > 50 || s.mg <= 0.01;
     setText(this.wbVal, lean ? (s.runState === 'run' ? 'Schub' : '—') : lam > 9.9 ? '>9.9' : lam.toFixed(2));
-    setText(this.wbSub, `Rauchgrenze ${s.lambdaMin.toFixed(2)}`);
-    // bar range λ 0.8 … 3.0 (below ~1.1 a diesel smokes heavily)
-    const pos = (l: number) => Math.min(100, Math.max(0, ((l - 0.8) / 2.2) * 100));
+    setText(this.wbSub, s.petrol ? `Soll ${s.lambdaTarget.toFixed(2)}` : `Rauchgrenze ${s.lambdaMin.toFixed(2)}`);
+    // bar range: diesel λ 0.8 … 3.0 (below ~1.1 it smokes heavily), petrol λ 0.7 … 1.3
+    const lo = s.petrol ? 0.7 : 0.8;
+    const span = s.petrol ? 0.6 : 2.2;
+    const pos = (l: number) => Math.min(100, Math.max(0, ((l - lo) / span) * 100));
     this.wbPtr.style.left = `${lean ? 100 : pos(lam)}%`;
     this.wbTarget.style.left = `${pos(s.lambdaMin)}%`;
     const T = this.tiles;
     const roller = s.stand === 'roller';
-    if ((roller ? 'roller' : 'engine') !== this.tileMode) {
-      this.tileMode = roller ? 'roller' : 'engine';
-      for (const k in SWAP) {
-        const [label, unit, title] = SWAP[k][roller ? 1 : 0];
+    const mode = `${roller ? 'roller' : 'engine'}-${s.petrol ? 'p' : 'd'}`;
+    if (mode !== this.tileMode) {
+      this.tileMode = mode;
+      const apply = (k: string, [label, unit, title]: [string, string, string]) => {
         setText(T[k].label, label);
         setText(T[k].unit, unit);
         T[k].root.title = title;
-      }
+      };
+      for (const k in SWAP) apply(k, !roller && s.petrol && PETROL[k] ? PETROL[k] : SWAP[k][roller ? 1 : 0]);
+      apply('smoke', s.petrol ? PETROL.smoke : DIESEL_SMOKE);
+      this.wbTarget.title = s.petrol ? 'Lambda-Soll der ECU' : 'Rauchgrenze (λ min des Rauchbegrenzers)';
     }
     setText(T.power.val, s.powerPs.toFixed(0));
     setText(T.torque.val, Math.max(0, s.torqueNm).toFixed(0));
@@ -182,6 +195,12 @@ export class DynoScreen {
       setText(T.iat.val, s.clutchTempC.toFixed(0));
       toggleClass(T.iat.root, 'warn', s.clutchTempC > 200 && s.clutchTempC <= 250);
       toggleClass(T.iat.root, 'crit', s.clutchTempC > 250);
+    } else if (s.petrol) {
+      setText(T.timing.val, s.mg > 0.01 ? (s.soiBtdc - s.knockRetardMax).toFixed(1) : '—');
+      setText(T.qty.val, s.injDutyPct.toFixed(0));
+      setText(T.iat.val, s.iatC.toFixed(0));
+      toggleClass(T.iat.root, 'warn', false);
+      toggleClass(T.iat.root, 'crit', false);
     } else {
       setText(T.timing.val, s.mg > 0.01 ? s.soiBtdc.toFixed(1) : '—');
       setText(T.qty.val, s.mgActual.toFixed(1));
@@ -192,13 +211,21 @@ export class DynoScreen {
     setText(T.egt.val, s.egtC.toFixed(0));
     setText(T.coolant.val, s.coolantC.toFixed(0));
     setText(T.oil.val, s.oilPressureBar.toFixed(1));
-    toggleClass(T.egt.root, 'warn', s.egtC > 750 && s.egtC <= 820);
-    toggleClass(T.egt.root, 'crit', s.egtC > 820);
+    const we = this.app.def.warnings.egtC;
+    toggleClass(T.egt.root, 'warn', s.egtC > we[0] && s.egtC <= we[1]);
+    toggleClass(T.egt.root, 'crit', s.egtC > we[1]);
     toggleClass(T.coolant.root, 'warn', s.coolantC > 105);
     toggleClass(T.oil.root, 'crit', s.runState === 'run' && s.oilPressureBar < 0.6);
-    setText(T.smoke.val, s.smokeK.toFixed(2));
-    toggleClass(T.smoke.root, 'warn', s.smokeK >= 1.5 && s.smokeK < 3);
-    toggleClass(T.smoke.root, 'crit', s.smokeK >= 3);
+    if (s.petrol) {
+      setText(T.smoke.val, s.knockRetardMax.toFixed(1));
+      toggleClass(T.smoke.root, 'warn', s.knockRetardMax > 3 && s.knockRetardMax < 12);
+      toggleClass(T.smoke.root, 'crit', s.knockRetardMax >= 12 || s.knockLevel > 0.35);
+    } else {
+      setText(T.smoke.val, s.smokeK.toFixed(2));
+      toggleClass(T.smoke.root, 'warn', s.smokeK >= 1.5 && s.smokeK < 3);
+      toggleClass(T.smoke.root, 'crit', s.smokeK >= 3);
+    }
+    if (!roller) toggleClass(T.qty.root, 'warn', s.petrol && s.injDutyPct > 90);
     let worst = 0;
     for (let i = 0; i < s.damageStage.length; i++) worst = Math.max(worst, s.damageStage[i]);
     setText(T.cond.val, worst >= 2 ? 'KAPUTT' : worst >= 1 ? 'DEFEKT' : s.damageMaxPct.toFixed(0));

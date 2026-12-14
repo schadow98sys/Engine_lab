@@ -70,7 +70,8 @@ const KR_MAX = 15;
 const KR_HOLD_S = 0.6;
 const KR_RECOVER = 1.5; // °/s
 /** sensor: knock intensity → signal units (threshold table ≈ 1.0) */
-const KNOCK_GAIN = 12;
+// threshold 1.0 ≙ knock intensity 0.0625 – below the piston damage onset (0.08)
+const KNOCK_GAIN = 16;
 
 /**
  * Petrol ECU (Motronic-like, simplified):
@@ -136,6 +137,9 @@ export class PetrolEcu implements EngineEcu {
   private mapPrev = 1;
   private dMapFilt = 0;
   private boostOverT = 0;
+  private overrunT = 0;
+  private runT = 0;
+  private rpmRate = 0;
   private boostOkT = 0;
   private readonly vdCyl: number;
 
@@ -159,6 +163,8 @@ export class PetrolEcu implements EngineEcu {
     this.boostOkT = 0;
     this.revCut = false;
     this.overrunCut = false;
+    this.overrunT = 0;
+    this.runT = 0;
     this.injPressureBar = 0;
     this.throttle = 0;
   }
@@ -206,7 +212,9 @@ export class PetrolEcu implements EngineEcu {
 
     // --- throttle: e-gas map + idle controller ---
     const running = inp.fuelEnable && !inp.cranking;
+    const rpmOld = this.rpmFilt;
     this.rpmFilt += (rpm - this.rpmFilt) * Math.min(1, dt / 0.05);
+    if (dt > 0) this.rpmRate += ((this.rpmFilt - rpmOld) / dt - this.rpmRate) * Math.min(1, dt / 0.1);
     const idleBase = m.idleThrottle.lookup(inp.coolantC) / 100;
     let thr: number;
     if (!inp.fuelEnable) {
@@ -217,12 +225,17 @@ export class PetrolEcu implements EngineEcu {
       thr = idleBase * 1.3;
     } else {
       const err = this.idleTarget - this.rpmFilt;
-      // integrate only near idle (pedal off), otherwise hold
-      if (inp.pedal < 1 && rpm < this.idleTarget + 600) this.idleI += 5e-5 * err * dt;
+      // never shut the throttle completely at idle (the engine would starve after the flare);
+      // after the start keep the base opening: the flare is caught with the spark, the manifold stays filled
+      const fr = (this.runT - 4) / 3;
+      const floor = idleBase * (1 - 0.4 * (fr < 0 ? 0 : fr > 1 ? 1 : fr));
+      // integrate only near idle (pedal off); anti wind-up: not while the opening sits on the floor
+      const atFloor = idleBase + this.idleI + 3e-5 * err <= floor && err < 0;
+      if (inp.pedal < 1 && Math.abs(err) < 300 && !atFloor) this.idleI += 8e-5 * err * dt;
       if (this.idleI < -0.03) this.idleI = -0.03;
       if (this.idleI > 0.05) this.idleI = 0.05;
       let thrIdle = idleBase + this.idleI + 3e-5 * err;
-      if (thrIdle < 0) thrIdle = 0;
+      if (thrIdle < floor) thrIdle = floor;
       if (thrIdle > 0.2) thrIdle = 0.2;
       const thrPedal = m.throttle.lookup(rpm, inp.pedal) / 100;
       thr = thrPedal > thrIdle ? thrPedal : thrIdle;
@@ -242,8 +255,18 @@ export class PetrolEcu implements EngineEcu {
     if (rpm > revLimit) this.revCut = true;
     else if (rpm < revLimit - 120) this.revCut = false;
     const ovr = m.overrun.lookup(inp.coolantC);
-    if (running && inp.pedal < 0.5 && rpm > ovr && inp.coolantC > 30) this.overrunCut = true;
-    else if (inp.pedal >= 0.5 || rpm < Math.max(this.idleTarget + 250, ovr - 300)) this.overrunCut = false;
+    // overrun cut after a short delay (dashpot): in that moment the overrun spark map decides
+    // whether the lift-off just burbles (series) or pops (late spark burns in the exhaust)
+    if (running) this.runT += dt;
+    else this.runT = 0;
+    // no overrun cut during the start flare
+    if (running && this.runT > 3 && inp.pedal < 0.5 && rpm > ovr && inp.coolantC > 30) {
+      this.overrunT += dt;
+      if (this.overrunT > 0.35) this.overrunCut = true;
+    } else if (inp.pedal >= 0.5 || rpm < Math.max(this.idleTarget + 250, ovr - 300)) {
+      this.overrunCut = false;
+      this.overrunT = 0;
+    }
     this.governorActive = this.revCut;
 
     // --- fuel: speed-density air estimate (the ECU's own VE table, not the physics) ---
@@ -321,9 +344,10 @@ export class PetrolEcu implements EngineEcu {
     let ign = overrunIgn ? m.ignOverrun.lookup(rpm) : m.ign.lookup(rpm, inp.mapBarAbs) + m.ignIat.lookup(inp.iatC);
     // idle: fast speed control over the spark (torque reserve from the retarded idle spark)
     if (running && inp.pedal < 1 && rpm < this.idleTarget + 400) {
-      let d = (this.idleTarget - this.rpmFilt) * 0.03;
-      if (d > 8) d = 8;
-      if (d < -8) d = -8;
+      // P on the speed error + D on the speed change (damps the start flare without undershoot)
+      let d = (this.idleTarget - this.rpmFilt) * 0.06 - this.rpmRate * 0.015;
+      if (d > 12) d = 12;
+      if (d < -12) d = -12;
       ign += d;
     }
     // cold engine: a little more advance (slow burn)

@@ -316,7 +316,8 @@ export class EngineSim {
     this.learner = new VtgLearner(this.ecu.maps.byId.get(def.fuel === 'petrol' ? 'boost.wg' : 'boost.vtg')!);
     this.soiSearch = new SoiSearch();
     const w = def.warnings;
-    this.soiSearch.limits = { pMaxBar: w.pMaxBar[0], rateBarPerDeg: w.pRiseBarPerDeg[0], egtC: w.egtC[0] + 20 };
+    // petrol: the heat-release rate is no limit (knock is checked directly)
+    this.soiSearch.limits = { pMaxBar: w.pMaxBar[0], rateBarPerDeg: def.fuel === 'petrol' ? 999 : w.pRiseBarPerDeg[0], egtC: w.egtC[0] + 20 };
     this.lights = new WarningLights(def);
     this.damage = new DamageModel(def);
     this.drive = def.drivetrain ? new Drivetrain(def.drivetrain) : null;

@@ -48,6 +48,10 @@ export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void
     f[AF.WHINE_DMG] = 0;
     if (dr) f[AF.GRIND] = dr.ev.grindCount;
   }
+  f[AF.BOV_FLOW] = s.bovFlow;
+  f[AF.KNOCK_LEVEL] = s.knockLevel;
+  f[AF.KNOCK_EVENTS] = s.knockEvents;
+  f[AF.AFTERBURN] = s.afterburn;
   const nc = Math.min(AF_MAX_CYL, s.combRate.length);
   for (let i = 0; i < nc; i++) {
     f[AF.COMB_RATE + i] = s.combRate[i] ?? 0;

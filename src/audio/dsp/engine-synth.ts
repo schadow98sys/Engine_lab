@@ -35,6 +35,8 @@ export interface SynthEngineConfig {
   eBoostMaxRpm: number;
   /** teeth of the driving gear per forward gear (gear whine) */
   meshTeeth: number[];
+  /** spark ignition: no diesel nail; blow-off valve, knock ping, exhaust pops, DI injector ticks */
+  petrol?: boolean;
 }
 
 export type ProfileKey = keyof SoundProfile;
@@ -54,6 +56,9 @@ function hardnessOf(injection: string): number {
     case 'distributor-pump': return 1.1;
     case 'common-rail-solenoid': return 0.75;
     case 'common-rail-piezo': return 0.5;
+    // spark ignition: smooth premixed burn, no diesel knock
+    case 'petrol-port': return 0.12;
+    case 'petrol-direct': return 0.15;
     default: return 1;
   }
 }
@@ -200,6 +205,19 @@ export class EngineSynth {
   private crunchPhase = 0;
   private lastGrind = -1;
 
+  // petrol (phase 4b): blow-off valve, knock ping, exhaust pops, DI injector ticks
+  private readonly bovAmt: Smoother;
+  private readonly bovBp: Biquad;
+  private readonly bovHp: Biquad;
+  private readonly pingRes: Resonator[] = [];
+  private pingExc = 0;
+  private lastKnockEvents = -1;
+  private popEnv = 0;
+  private popTarget = 0;
+  private readonly popLp: Biquad;
+  private readonly diRes: Resonator;
+  private diExc = 0;
+
   // starter
   private starterPhase = 0;
   private readonly starterLp: Biquad;
@@ -292,6 +310,14 @@ export class EngineSynth {
     this.crunchBp = new Biquad(sr).bandpass(3200, 2.2);
     this.crunchBp2 = new Biquad(sr).bandpass(1300, 3);
 
+    this.bovAmt = s(0.012);
+    this.bovBp = new Biquad(sr).bandpass(3200, 0.7);
+    this.bovHp = new Biquad(sr).highpass(900, 0.7);
+    // knock: first circumferential gas modes of an ~81 mm bore (≈ 6.5 / 10.8 kHz) ringing in the block
+    this.pingRes.push(new Resonator(sr).set(6500, 0.0035), new Resonator(sr).set(10800, 0.002), new Resonator(sr).set(4300, 0.003));
+    this.popLp = new Biquad(sr).lowpass(2600, 0.7);
+    this.diRes = new Resonator(sr).set(7800, 0.0009);
+
     this.starterLp = new Biquad(sr).lowpass(1800, 0.7);
     this.starterGear = new Biquad(sr).bandpass(2600, 2);
 
@@ -362,6 +388,10 @@ export class EngineSynth {
     // mesh frequency of the engaged gear pair: input shaft speed × teeth of the driving gear
     const mt = this.cfg.meshTeeth;
     if (g > 0 && mt.length > 0) this.meshF.target = (fr[AF.IN_RPM] / 60) * mt[Math.min(mt.length, g) - 1];
+    this.bovAmt.target = fr[AF.BOV_FLOW];
+    const ke = fr[AF.KNOCK_EVENTS];
+    if (this.lastKnockEvents >= 0 && ke > this.lastKnockEvents) this.pingExc += Math.min(1.5, 0.25 + 3 * fr[AF.KNOCK_LEVEL]);
+    this.lastKnockEvents = ke;
     const grind = fr[AF.GRIND];
     if (this.lastGrind >= 0 && grind > this.lastGrind) this.crunchTarget = 1;
     this.lastGrind = grind;
@@ -406,6 +436,9 @@ export class EngineSynth {
     const chain = cfg.valvetrain === 'chain';
     const hasT2 = cfg.turbo2Blades > 0;
     const hasE = cfg.eBoostBlades > 0;
+    const petrol = !!cfg.petrol;
+    const di = cfg.injection === 'petrol-direct';
+    const afterburn = fr[AF.AFTERBURN];
 
     for (let s = 0; s < n; s++) {
       const rpm = this.rpm.next();
@@ -459,7 +492,13 @@ export class EngineSynth {
           this.pulseEd[c] = 1;
           this.pulseKr[c] = Math.exp(-1 / (0.00012 * sr));
           this.pulseKd[c] = Math.exp(-1 / tauD);
+          // late combustion still burning when the valve opens: the gas ignites in the manifold → pop
+          if (petrol && afterburn > 0.03 && this.noise2.next() * 0.5 + 0.5 < Math.min(0.9, afterburn * 4)) {
+            this.popTarget = Math.min(1.2, this.popTarget + 0.3 + afterburn * 2 * (0.6 + 0.4 * Math.abs(this.noise.next())));
+          }
         }
+        // DI: solenoid injector opens during the intake stroke (~60° after TDC of gas exchange)
+        if (di && running && fr[AF.MG] > 0.3 && crossed(prev, phi, 420)) this.diExc += 0.6 + 0.4 * Math.min(1, fr[AF.MG] / 60);
         if (running && fr[AF.MG] > 0.3 && fr[AF.MISFIRE + c] < 0.5 && crossed(prev, phi, nailDeg)) {
           const rate = fr[AF.COMB_RATE + c];
           const x = Math.max(0, (rate - 1.0) / 6);
@@ -678,6 +717,26 @@ export class EngineSynth {
         this.crunchBp2.process(0);
       }
 
+      // --- petrol: blow-off valve, knock ping, pops, DI ticks ---
+      let pet = 0;
+      if (petrol) {
+        const bov = this.bovAmt.next();
+        const bn = Math.min(1.5, bov / cfg.flowRef);
+        if (bn > 1e-4) pet += this.bovHp.process(this.bovBp.process(this.noise2.next())) * bn * 0.55;
+        else this.bovHp.process(this.bovBp.process(0));
+        const pIn = this.pingExc;
+        this.pingExc = 0;
+        pet += (this.pingRes[0].process(pIn) + 0.6 * this.pingRes[1].process(pIn) + 0.5 * this.pingRes[2].process(pIn)) * 0.08;
+        // pop: soft attack (~1 ms) and ~25 ms decay, low-passed crackle
+        this.popEnv += (this.popTarget - this.popEnv) * (1000 / sr);
+        this.popTarget *= 1 - 40 / sr;
+        if (this.popEnv > 1e-5 || this.popTarget > 1e-5) pet += this.popLp.process(this.noise.next()) * this.popEnv * 0.6;
+        else this.popLp.process(0);
+        const dIn = this.diExc;
+        this.diExc = 0;
+        pet += this.diRes.process(dIn) * 0.012;
+      }
+
       // --- starter ---
       let st = 0;
       if (starter > 0.001) {
@@ -694,7 +753,7 @@ export class EngineSynth {
 
       // --- mix ---
       let dry = exh * gExh + nail * gNail + tick * gTick + mech * gMech + intake * gIntake +
-        (whistle + charge2) * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech + dt * gMech;
+        (whistle + charge2) * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech + dt * gMech + pet * gMech;
       dry = this.dc.process(dry);
       this.room.process(dry * 0.25);
       const m = gMaster * fade;

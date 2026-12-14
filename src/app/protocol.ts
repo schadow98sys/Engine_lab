@@ -37,6 +37,7 @@ export type MainToWorker =
   | { type: 'gear'; gear: number }
   | { type: 'clutch'; pedal: number }
   | { type: 'shiftMode'; mode: ShiftMode }
+  | { type: 'ron'; ron: number }
   | { type: 'pullGear'; gear: number };
 
 export interface SimPerf {
@@ -113,7 +114,13 @@ export const AF = {
   EBOOST_RPM: 66,
   /** electric compressor motor power 0..1 */
   EBOOST_POWER: 67,
-  SIZE: 68,
+  /** phase 4b petrol: blow-off valve flow (kg/s), knock intensity of the last cycles, knock event
+   * counter (ping on every increment), share of fuel burning in the exhaust (pops) */
+  BOV_FLOW: 68,
+  KNOCK_LEVEL: 69,
+  KNOCK_EVENTS: 70,
+  AFTERBURN: 71,
+  SIZE: 72,
 } as const;
 
 /** Messages from main thread to the worklet (sound profile changes, analysis). */

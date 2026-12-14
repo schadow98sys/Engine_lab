@@ -29,15 +29,15 @@ const cal = buildPetrolCal({
   ign: (r, b) => {
     // part load: towards MBT; boost: knock-limited (calibrated with the knock model on ROZ 98)
     const mbt = 15 + 23 * clamp01((r - 800) / 2700) - 8 * clamp01((b - 0.3) / 0.7);
-    const kl = 5 + 15 * clamp01((r - 1500) / 4500) + 3 * clamp01((r - 2000) / 1000) + 2 * clamp01((r - 3500) / 1500) + 18 * clamp01((1.9 - b) / 0.9);
+    const kl = 3.5 + 15 * clamp01((r - 1500) / 4500) + 1.5 * clamp01((r - 2000) / 1000) + 3 * clamp01((r - 3000) / 2000) + 18 * clamp01((1.9 - b) / 0.9);
     const idle = r <= 1000 && b < 0.6 ? 6 + 8 * clamp01((r - 800) / 200) : 99;
     return Math.min(mbt, kl, idle);
   },
   idleRpm: 800,
-  idleThrottleWarm: 4.5,
+  idleThrottleWarm: 5.1,
   revLimit: 6800,
   overrunCutRpm: 1300,
-  crankMgWarm: 30,
+  crankMgWarm: 26,
   dwellMs: 3.0,
 });
 

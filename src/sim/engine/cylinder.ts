@@ -93,6 +93,9 @@ export class Cylinder {
   private knockI = 0;
   private pIvc = AMB.p;
   private tIvc = 300;
+  /** petrol: exhaust port heat loss factor and the trapped mass where it reaches the full-load value */
+  private portLoss = 0.87;
+  private mPortRef = 1e-3;
   private ignUsed = 0;
 
   p = AMB.p;
@@ -126,6 +129,7 @@ export class Cylinder {
     this.petrol = def.fuel === 'petrol';
     this.afrStoich = this.petrol ? AFR_STOICH_PETROL : AFR_STOICH_DIESEL;
     this.lhv = this.petrol ? LHV_PETROL : LHV_DIESEL;
+    this.mPortRef = geo.displacement * 2.0;
     this.ivc = def.valveTiming.ivc;
     this.tdcPsi = PSI_TDC_OFFSET - this.ivc;
     this.evoPsi = this.tdcPsi + def.valveTiming.evo;
@@ -192,7 +196,10 @@ export class Cylinder {
     const tCharge = ctx.tIm * (1 - egr) + 400 * egr;
     const mCharge = (ctx.ve * ctx.pIm * vd) / (R_AIR * tCharge);
     this.mAir = mCharge * (1 - egr);
-    const xr = Math.min(0.08, Math.max(0.02, 0.03 * (ctx.pEm / ctx.pIm)));
+    // residual gas: grows with the pressure ratio exhaust/intake (throttled petrol: up to ~20 %)
+    const xr = this.petrol
+      ? Math.min(0.22, Math.max(0.03, 0.045 * (ctx.pEm / ctx.pIm)))
+      : Math.min(0.08, Math.max(0.02, 0.03 * (ctx.pEm / ctx.pIm)));
     const mRes = mCharge * xr;
     this.m = mCharge + mRes;
     this.t = (mCharge * tCharge + mRes * 800) / this.m + 15;
@@ -269,6 +276,9 @@ export class Cylinder {
     const coldC = 60 - (ctx.wallTempK - 273.15 - 110);
     let dur = ps.burnDeg * Math.pow(rpm / 2000, 0.15) * Math.pow(Math.max(0.2, this.pIvc / 1e5), -0.12) *
       (1 + 2.2 * dl * dl) * (1 + 1.5 * Math.max(0, xr - 0.05)) * (1 + 0.004 * Math.max(0, coldC));
+    // spark after TDC: the flame grows into an expanding, cooling charge and slows down a lot →
+    // a big part still burns when the exhaust valve opens (hot EGT, pops in the exhaust)
+    if (ign < 0) dur *= 1 + 0.04 * Math.pow(-ign, 1.3);
     dur *= 1 + 0.08 * ctx.noise;
     plan.active = true;
     plan.spark = true;
@@ -382,7 +392,9 @@ export class Cylinder {
     const g = gammaOf(this.t);
     const pr = Math.min(1, ctx.pEm / this.p);
     // petrol: the hot blowdown mixes with the cooler displaced gas earlier (calibrated to ~950 °C at full load)
-    let tExh = this.t * Math.pow(pr, (g - 1) / g) * (this.petrol ? 0.87 : 1.12);
+    // petrol: the exhaust port takes relatively more heat at small gas flows (part load)
+    if (this.petrol) this.portLoss = 0.74 + 0.13 * Math.min(1, this.m / this.mPortRef);
+    let tExh = this.t * Math.pow(pr, (g - 1) / g) * (this.petrol ? this.portLoss : 1.12);
     const r = this.report;
     let afterburn = 0;
     if (this.petrol && plan.active && !plan.misfire && plan.socMain >= 0) {

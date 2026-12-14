@@ -123,8 +123,32 @@ export class WarningLights {
         if (running && s.limiter === 'protect') return set(1, 'Schutzfunktion nimmt Menge weg', s.mgActual, 0, 'mg');
         return 0;
       }
+      case 'KNOCK': {
+        if (!running) return 0;
+        // heavy knock that the control cannot catch, or the control at its end stop
+        if (s.knockLevel > 0.35) return set(2, 'Starkes Klopfen – Kolben in Gefahr', s.knockLevel, 0.35, 'KI');
+        if (s.knockRetardMax >= 12) return set(2, 'Klopfregelung am Anschlag', s.knockRetardMax, 12, '°');
+        if (s.knockRetardMax > 3) return set(1, 'Klopfregelung nimmt Zündung zurück', s.knockRetardMax, 3, '°');
+        return 0;
+      }
+      case 'LEAN': {
+        if (!running || s.lambda > 50 || s.limiter === 'overrun' || s.limiter === 'rev') return 0;
+        const boosted = s.mapBarAbs > 1.1;
+        if (boosted && s.lambda > 1.0) return set(2, 'Mager unter Ladedruck', s.lambda, 1.0, 'λ');
+        if (boosted && s.lambda > s.lambdaTarget + 0.06) return set(1, 'Magerer als Soll unter Last', s.lambda, s.lambdaTarget + 0.06, 'λ');
+        if (s.lambda > 1.2) return set(1, 'Gemisch mager', s.lambda, 1.2, 'λ');
+        return 0;
+      }
+      case 'FUEL': {
+        if (!running) return 0;
+        if (s.injDutyPct > 98) return set(2, 'Einspritzdüsen am Limit (Dauer offen)', s.injDutyPct, 98, '%');
+        if (s.railTargetBar > 0 && s.injPressureBar < s.railTargetBar * 0.75 && s.mapBarAbs > 1.0)
+          return set(1, 'Raildruck bricht ein – Pumpe am Limit', s.injPressureBar, s.railTargetBar * 0.75, 'bar');
+        if (s.injDutyPct > 90) return set(1, 'Einspritzdüsen fast am Limit', s.injDutyPct, 90, '%');
+        return 0;
+      }
       default:
-        return 0; // petrol lights: come with the petrol engine (phase 4)
+        return 0;
     }
   }
 

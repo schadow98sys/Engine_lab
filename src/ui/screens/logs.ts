@@ -255,9 +255,14 @@ export class LogsScreen {
     if (this.cursorT === null) return;
     const b = this.buf;
     const i = b.indexAt(this.cursorT);
-    const v = (id: string) => b.get(this.idx.get(id)!, i);
+    const v = (id: string) => {
+      const k = this.idx.get(id);
+      return k === undefined ? 0 : b.get(k, i);
+    };
+    // petrol logs have the manifold pressure itself, diesel logs the boost (rel)
+    const map = this.idx.has('map') ? v('map') : v('boost') + 1.013;
     const axes: Record<AxisKind, number> = {
-      rpm: v('rpm'), pedal: v('pedal'), mg: v('mg'), air: v('air'), coolant: v('coolant'), map: v('boost') + 1.013,
+      rpm: v('rpm'), pedal: v('pedal'), mg: v('mg'), air: v('air'), coolant: v('coolant'), map,
       iat: v('iat'), dmap: 0, boost: v('boostTarget') + 1.013,
     };
     this.tableMenu.classList.add('hidden');

@@ -115,7 +115,7 @@ export const LIMITS = {
    * petrol knock: the pressure waves erode the piston crown / top land and heat it.
    * Light knock (< onset, what the knock control allows for a moment) does nothing.
    */
-  knockOnset: 0.06,
+  knockOnset: 0.08,
   knockRate: 0.9,
   knockHeatC: 500,
 };
