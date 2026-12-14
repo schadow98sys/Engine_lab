@@ -168,6 +168,8 @@ export class DamageModel {
   failureText = '';
   private readonly n: number;
   private readonly heatFactor: readonly number[];
+  /** limits of this engine (LIMITS + engine-specific strength) */
+  readonly L: typeof LIMITS;
   /** drivetrain part indices (-1 = none) */
   readonly iGearbox: number;
   readonly iClutch: number;
@@ -190,6 +192,7 @@ export class DamageModel {
     this.pistonTemp = new Float64Array(this.n).fill(90);
     // deterministic per-cylinder cooling differences (inner cylinders run hotter in an inline-4)
     this.heatFactor = def.damage.cylinderHeat;
+    this.L = { ...LIMITS, ...def.damage.limits };
     this.fx = {
       leak: new Float64Array(this.n), clearanceAdd: new Float64Array(this.n), burn: new Float64Array(this.n).fill(1),
       turboEff: 1, turboFriction: 1, coolantHeatW: 0, frictionNm: 0, oilSmoke: 0, waterSmoke: 0,
@@ -268,7 +271,7 @@ export class DamageModel {
   }
 
   update(x: DamageInputs): void {
-    const L = LIMITS;
+    const L = this.L;
     const n = this.n;
     const dt = x.dt;
     const cyclesPerCyl = (x.rpm / 120) * dt;
@@ -363,8 +366,8 @@ export class DamageModel {
     }
 
     // --- clutch: lining wears fast once it is overheated by slipping ---
-    if (this.iClutch >= 0 && x.clutchTempC > LIMITS.clutchOnsetC) {
-      const sct = (x.clutchTempC - LIMITS.clutchOnsetC) / 40;
+    if (this.iClutch >= 0 && x.clutchTempC > this.L.clutchOnsetC) {
+      const sct = (x.clutchTempC - this.L.clutchOnsetC) / 40;
       this.load[this.iClutch] += ((sct * sct) / 60) * dt;
       this.clutchWorstC = Math.max(this.clutchWorstC, x.clutchTempC);
       this.overTime[this.iClutch] += dt;
@@ -400,23 +403,23 @@ export class DamageModel {
     switch (p.kind) {
       case 'piston':
         title = stage === 1 ? `${p.label} angeschmolzen` : `${p.label}: Loch im Kolbenboden`;
-        reason = `Kolbenboden bis ~${w.value.toFixed(0)} °C (Grenze ${LIMITS.pistonOnsetC} °C), ${t.toFixed(0)} s darüber. Ursache: Abgastemperatur ${w.egt.toFixed(0)} °C und Spitzendruck ${w.pmax.toFixed(0)} bar ${at}.`;
+        reason = `Kolbenboden bis ~${w.value.toFixed(0)} °C (Grenze ${this.L.pistonOnsetC} °C), ${t.toFixed(0)} s darüber. Ursache: Abgastemperatur ${w.egt.toFixed(0)} °C und Spitzendruck ${w.pmax.toFixed(0)} bar ${at}.`;
         break;
       case 'rod':
         fatal = stage === 2;
         title = stage === 1 ? `${p.label} verbogen` : `${p.label} gebrochen – Motor aus`;
-        reason = `Spitzendruck bis ${w.value.toFixed(0)} bar (Dauerfestigkeit ${LIMITS.rodFatigueBar}, Knickgrenze ${LIMITS.rodBendBar} bar) – das ist „zu viel Drehmoment“: ${w.torque.toFixed(0)} Nm ${at}.`;
+        reason = `Spitzendruck bis ${w.value.toFixed(0)} bar (Dauerfestigkeit ${this.L.rodFatigueBar}, Knickgrenze ${this.L.rodBendBar} bar) – das ist „zu viel Drehmoment“: ${w.torque.toFixed(0)} Nm ${at}.`;
         break;
       case 'bearing':
         fatal = stage === 2;
         title = stage === 1 ? 'Pleuellager ausgeschlagen (Klopfen)' : 'Pleuellager gefressen – Motor aus';
-        reason = `Öltemperatur bis ${w.oil.toFixed(0)} °C (Grenze ${LIMITS.bearingOilC} °C), Kühlmittel ${w.coolant.toFixed(0)} °C, ${t.toFixed(0)} s über der Grenze. Der Ölfilm reißt ab.`;
+        reason = `Öltemperatur bis ${w.oil.toFixed(0)} °C (Grenze ${this.L.bearingOilC} °C), Kühlmittel ${w.coolant.toFixed(0)} °C, ${t.toFixed(0)} s über der Grenze. Der Ölfilm reißt ab.`;
         break;
       case 'turbo':
         title = stage === 1 ? 'Turbolader: Lager beschädigt' : 'Turbolader zerstört';
         reason = w.value > 100
           ? `Wellendrehzahl bis ${w.value.toFixed(0)} % der Nenndrehzahl (Ladedruck ${w.boost.toFixed(2)} bar abs), ${t.toFixed(0)} s überdreht. Abgastemperatur ${w.egt.toFixed(0)} °C.`
-          : `Abgastemperatur bis ${w.egt.toFixed(0)} °C vor der Turbine (Grenze ${LIMITS.turboHotC} °C), ${t.toFixed(0)} s darüber.`;
+          : `Abgastemperatur bis ${w.egt.toFixed(0)} °C vor der Turbine (Grenze ${this.L.turboHotC} °C), ${t.toFixed(0)} s darüber.`;
         break;
       case 'gearbox': {
         const g = this.gearboxGear;
@@ -426,11 +429,11 @@ export class DamageModel {
       }
       case 'clutch':
         title = stage === 1 ? 'Kupplung verbrannt – rutscht durch' : 'Kupplung zerstört – kein Kraftschluss';
-        reason = `Belag bis ~${this.clutchWorstC.toFixed(0)} °C (Verschleiß ab ${LIMITS.clutchOnsetC} °C), ${t.toFixed(0)} s überhitzt – zu lange schleifen lassen.`;
+        reason = `Belag bis ~${this.clutchWorstC.toFixed(0)} °C (Verschleiß ab ${this.L.clutchOnsetC} °C), ${t.toFixed(0)} s überhitzt – zu lange schleifen lassen.`;
         break;
       case 'gasket':
         title = stage === 1 ? 'Zylinderkopfdichtung undicht' : 'Zylinderkopfdichtung durchgebrannt';
-        reason = `Spitzendruck bis ${w.pmax.toFixed(0)} bar (Grenze ${LIMITS.gasketBar}), Ladedruck ${w.boost.toFixed(2)} bar abs, Kühlmittel ${w.coolant.toFixed(0)} °C ${at}.`;
+        reason = `Spitzendruck bis ${w.pmax.toFixed(0)} bar (Grenze ${this.L.gasketBar}), Ladedruck ${w.boost.toFixed(2)} bar abs, Kühlmittel ${w.coolant.toFixed(0)} °C ${at}.`;
         break;
     }
     if (fatal) {

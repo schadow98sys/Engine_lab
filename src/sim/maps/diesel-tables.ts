@@ -11,14 +11,14 @@ const hasPilot = (d: EngineDefinition): boolean => d.injection.pilotMg > 0;
  */
 export const DIESEL_TABLES: readonly TableSpec[] = [
   {
-    id: 'fuel.demand', group: 'FUEL', title: 'Fahrerwunsch', unit: 'mg/Hub', decimals: 1, step: 0.5, min: 0, max: 75,
+    id: 'fuel.demand', group: 'FUEL', title: 'Fahrerwunsch', unit: 'mg/Hub', decimals: 1, step: 0.5, min: 0, max: 100,
     xAxis: 'rpm', yAxis: 'pedal',
     help: 'Wie viel Diesel pro Hub der Fahrer mit dem Pedal anfordert. Danach greifen noch Drehmoment- und Rauchbegrenzer. Mehr Menge = mehr Drehmoment, mehr Abgastemperatur, mehr Rauch.',
     tiles: ['rpm', 'pedal', 'mg', 'lambda', 'boost', 'egt', 'soi', 'pmax'],
     quickTune: 'lambda',
   },
   {
-    id: 'fuel.torque', group: 'FUEL', title: 'Drehmomentbegrenzer', unit: 'mg/Hub', decimals: 1, step: 0.5, min: 0, max: 75,
+    id: 'fuel.torque', group: 'FUEL', title: 'Drehmomentbegrenzer', unit: 'mg/Hub', decimals: 1, step: 0.5, min: 0, max: 100,
     xAxis: 'rpm',
     help: 'Maximale Menge pro Drehzahl. Das ist beim Diesel der Deckel für die Volllast: hier wird beim Chiptuning das meiste Drehmoment geholt.',
     tiles: ['rpm', 'mg', 'lambda', 'boost', 'egt', 'soi', 'pmax', 'vtg'],
@@ -26,7 +26,7 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     fixFromPull: true,
   },
   {
-    id: 'fuel.smoke', group: 'FUEL', title: 'Rauchbegrenzer', unit: 'mg/Hub', decimals: 1, step: 0.5, min: 0, max: 75,
+    id: 'fuel.smoke', group: 'FUEL', title: 'Rauchbegrenzer', unit: 'mg/Hub', decimals: 1, step: 0.5, min: 0, max: 100,
     xAxis: 'rpm', yAxis: 'air',
     help: 'Maximale Menge abhängig von der gemessenen Luftmasse. Verhindert schwarzen Rauch, wenn der Turbo noch keinen Druck hat. Zu hoch = Rauchwolke und hohe Abgastemperatur.',
     tiles: ['rpm', 'air', 'mg', 'lambda', 'boost', 'egt', 'soi', 'vtg'],

@@ -111,11 +111,13 @@ export class Drivetrain {
   constructor(spec: DrivetrainSpec) {
     this.spec = spec;
     this.rRoller = spec.rollerDiameter / 2;
+    this.pullGear = spec.pullGear ?? 4;
   }
 
   /** automatic clutch mid-shift (clutch open): the "driver" lifts off the throttle */
   get liftForShift(): boolean {
-    return this.shiftMode === 'auto' && this.shiftT >= 0 && this.shiftT < 0.28 && this.gear > 0;
+    // an automatic only cuts torque for a moment (handled by the short shift), no lift-off
+    return this.shiftMode === 'auto' && this.spec.transmission !== 'automatic' && this.shiftT >= 0 && this.shiftT < 0.28 && this.gear > 0;
   }
 
   get maxGear(): number {
@@ -235,10 +237,15 @@ export class Drivetrain {
   }
 
   private autoClutch(dt: number, engineRpm: number, idleRpm: number): number {
+    // automatic gearbox: the clutches inside shift much faster; launch like a torque converter
+    // (the engine flares to ~stall speed while the car pulls away)
+    const at = this.spec.transmission === 'automatic';
+    const tPress = at ? 0.05 : 0.12;
+    const tRelease = at ? 0.16 : 0.35;
     // shifting: press quickly, change gear, release smoothly
     if (this.shiftT >= 0) {
       this.shiftT += dt;
-      if (this.shiftT < 0.12) return Math.min(1, this.shiftT / 0.1);
+      if (this.shiftT < tPress) return Math.min(1, this.shiftT / (tPress * 0.83));
       if (this.gear !== this.shiftTo) {
         this.gear = this.shiftTo;
         this.locked = false;
@@ -248,7 +255,7 @@ export class Drivetrain {
         this.shiftT = -1;
       } else {
         // releasing: the clutch slips the engine onto the new input speed, then closes fully
-        const r = (this.shiftT - 0.12) / 0.35;
+        const r = (this.shiftT - tPress) / tRelease;
         const c = this.spec.clutch;
         const near = Math.abs(engineRpm - this.inputRpm()) < 250;
         if (r >= 1 && near) this.shiftT = -1;
@@ -264,7 +271,8 @@ export class Drivetrain {
       return engineRpm < idleRpm - 150 ? 1 : 0;
     }
     // launch: let the clutch grip as far as the engine speed allows (keeps it above idle)
-    const x = (engineRpm - (idleRpm + 50)) / 500;
+    const base = at ? Math.max(idleRpm + 50, 1700) : idleRpm + 50;
+    const x = (engineRpm - base) / 500;
     const grip = x <= 0 ? 0 : x >= 1 ? 1 : x;
     const c = this.spec.clutch;
     return c.biteStart - grip * (c.biteStart - c.biteEnd);

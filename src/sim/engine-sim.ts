@@ -261,6 +261,8 @@ export class EngineSim {
     };
     this.learner = new VtgLearner(this.ecu.maps.vtg);
     this.soiSearch = new SoiSearch();
+    const w = def.warnings;
+    this.soiSearch.limits = { pMaxBar: w.pMaxBar[0], rateBarPerDeg: w.pRiseBarPerDeg[0], egtC: w.egtC[0] + 20 };
     this.lights = new WarningLights(def);
     this.damage = new DamageModel(def);
     this.drive = def.drivetrain ? new Drivetrain(def.drivetrain) : null;
@@ -270,6 +272,7 @@ export class EngineSim {
       egtC: 20, soiBtdc: 0, mg: 0, torqueNm: 0, pMax: new Float64Array(def.cylinders), tExhC: new Float64Array(def.cylinders), clutchTempC: 0,
     };
     this.dyno.pullEnd = def.governor.startRpm;
+    this.dyno.maxTorque = Math.max(800, Math.round(def.rated.torqueNm * 1.6));
     this.reset(85);
   }
 
@@ -379,7 +382,8 @@ export class EngineSim {
   }
 
   setShiftMode(m: ShiftMode): void {
-    if (this.drive) this.drive.shiftMode = m;
+    // automatic gearbox: the converter lock-up is the "clutch", there is no pedal
+    if (this.drive) this.drive.shiftMode = this.def.drivetrain?.transmission === 'automatic' ? 'auto' : m;
   }
 
   setPullGear(g: number): void {
@@ -404,6 +408,9 @@ export class EngineSim {
     const pedalEff = onRoller
       ? dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal
       : this.dyno.pullActive ? 100 : this.pedal;
+    const vLim = def.drivetrain?.speedLimitKmh;
+    // electronic top-speed limiter (on the roller in road mode the car "drives")
+    const pedalLim = vLim && onRoller ? pedalEff * Math.min(1, Math.max(0, (vLim + 1 - dr.speedKmh) / 3)) : pedalEff;
 
     // --- glow + starter ---
     if (this.glowRemaining > 0) this.glowRemaining = Math.max(0, this.glowRemaining - dt);
@@ -420,7 +427,7 @@ export class EngineSim {
     const airKgPerCyl = ((ve * turbo.pIm * this.geo.displacement) / (R_AIR * tCharge)) * (1 - egr);
     this.airMg = airKgPerCyl * 1e6;
     this.ecu.step(dt, {
-      rpm, pedal: pedalEff, coolantC: thermal.coolant, airMgPerCyl: this.airMg,
+      rpm, pedal: pedalLim, coolantC: thermal.coolant, airMgPerCyl: this.airMg,
       mapBarAbs: turbo.pIm / 1e5, egtC: thermal.egt,
       fuelEnable: this.fuelEnable && this.keyOn, cranking,
     });

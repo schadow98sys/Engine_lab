@@ -127,6 +127,8 @@ export class DieselEcu {
   /** register valve command 0…1 and electric compressor power command 0…1 (to the charging system) */
   registerCmd = 0;
   eBoostCmd = 0;
+  /** driver demand before the limiters (mg) – the electric compressor reacts to it, not to the smoke-limited quantity */
+  private mgDemand = 0;
   private boostOverTime = 0;
   private boostOkTime = 0;
   private idleI = 4;
@@ -171,8 +173,10 @@ export class DieselEcu {
       if (inp.mapBarAbs < this.boostLimitBar - 0.1) this.boostOkTime += dt;
       if (this.boostOkTime > 1) this.boostProtect = false;
     }
-    if (inp.egtC > 850) this.egtProtect = true;
-    else if (inp.egtC < 820) this.egtProtect = false;
+    // EGT protection at the engine's critical EGT (1.9 TDI: 850 °C), released 30 K below
+    const egtMax = def.warnings.egtC[1];
+    if (inp.egtC > egtMax) this.egtProtect = true;
+    else if (inp.egtC < egtMax - 30) this.egtProtect = false;
 
     let mg = 0;
     let lim: FuelLimiter = 'off';
@@ -194,6 +198,7 @@ export class DieselEcu {
       if (mgIdle > 20) mgIdle = 20;
 
       const mgDriver = m.demand.lookup(inp.rpm, inp.pedal);
+      this.mgDemand = mgDriver;
       if (mgDriver > mgIdle) {
         mg = mgDriver;
         lim = 'driver';
@@ -215,7 +220,7 @@ export class DieselEcu {
       // protections take fuel away like a real ECU (no damage model before phase 3)
       let protect = 1;
       if (this.boostProtect) protect = 0.7;
-      if (this.egtProtect) protect = Math.min(protect, Math.max(0.55, 1 - (inp.egtC - 820) / 120));
+      if (this.egtProtect) protect = Math.min(protect, Math.max(0.55, 1 - (inp.egtC - (egtMax - 30)) / 120));
       if (protect < 1 && mg > 8) {
         mg = Math.max(8, mg * protect);
         lim = 'protect';
@@ -267,7 +272,8 @@ export class DieselEcu {
     this.registerCmd = running && m.register ? Math.min(1, Math.max(0, m.register.lookup(inp.rpm) / 100)) : 0;
     if (running && m.ebooster) {
       // the electric compressor only runs while boost is missing (turbo lag)
-      const deficit = this.boostTargetBar - inp.mapBarAbs;
+      const wanted = m.boostTarget.lookup(inp.rpm, this.mgDemand > mg ? this.mgDemand : mg);
+      const deficit = wanted - inp.mapBarAbs;
       const want = Math.min(1, Math.max(0, (deficit - 0.05) / 0.3));
       this.eBoostCmd = want * Math.min(1, Math.max(0, m.ebooster.lookup(inp.rpm) / 100));
     } else this.eBoostCmd = 0;

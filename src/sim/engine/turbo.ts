@@ -42,6 +42,9 @@ export class TurboSystem {
   /** 0 = vanes closed (max boost), 1 = open */
   vtg = 0.6;
   private vtgI = 0;
+  /** filtered boost rise rate (bar/s) for the D part of the VTG controller */
+  private dBoost = 0;
+  private pImPrev = AMB.p;
   compressorPr = 1;
   turbinePower = 0;
   compressorPower = 0;
@@ -78,6 +81,8 @@ export class TurboSystem {
     this.tEm = tAmbient;
     this.vtg = 0.6;
     this.vtgI = 0;
+    this.dBoost = 0;
+    this.pImPrev = AMB.p;
   }
 
   /**
@@ -155,6 +160,12 @@ export class TurboSystem {
       const effC2 = d2.compressorEff * dmg;
       const prExp2 = Math.pow(pr2, 0.2857) - 1;
       pComp2 = (0.5 * regC * mAir * CP_AIR * tIn * prExp2) / effC2;
+      // pre-spin (compressor valve still closed): the second compressor blows through its
+      // recirculation valve; that flow rises with its speed and keeps the shaft from running away
+      if (regC < 1) {
+        const mRec = 0.25 * fr * (this.rpm2 / d2.refRpm) * (1 - regC);
+        pComp2 += (mRec * CP_AIR * tIn * prExp2) / effC2;
+      }
       tComp = tComp * share1 + tIn * (1 + prExp2 / effC2) * (1 - share1);
     }
     const tIat = tComp - d.intercoolerEff * (tComp - tAmbient);
@@ -208,6 +219,14 @@ export class TurboSystem {
     if (this.vtgI > 0.3) this.vtgI = 0.3;
     if (this.vtgI < -0.3) this.vtgI = -0.3;
     let vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
+    if (d.vtgKd) {
+      // D part on the measured boost: opens the vanes while the pressure is still rising fast
+      // (big twin-turbo systems store a lot of shaft energy and would overshoot otherwise)
+      const rate = dt > 0 ? (this.pIm - this.pImPrev) / 1e5 / dt : 0;
+      this.dBoost += (rate - this.dBoost) * Math.min(1, dt / 0.03);
+      vtg += d.vtgKd * this.dBoost;
+    }
+    this.pImPrev = this.pIm;
     const pemExcess = (this.pEm - this.pemLimitPa) / 1e5;
     if (pemExcess > 0) vtg += pemExcess * 1.5;
     if (this.pIm > this.boostTargetPa + 0.25e5) vtg = 1;

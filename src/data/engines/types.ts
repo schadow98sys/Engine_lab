@@ -127,6 +127,11 @@ export interface EngineDefinition {
   damage: {
     /** per cylinder heat factor of the piston crown (cooling differences, deterministic) */
     cylinderHeat: readonly number[];
+    /**
+     * engine-specific strength (bigger/newer engines are designed for higher peak pressures).
+     * Missing values use the 1.9 TDI defaults in src/sim/damage.ts LIMITS.
+     */
+    limits?: { rodFatigueBar?: number; rodBendBar?: number; rodBreakBentBar?: number; gasketBar?: number; gasketBoostAbs?: number };
   };
 
   turbo: TurboSpec;
@@ -204,8 +209,17 @@ export interface DrivetrainSpec {
   rollRoller: number;
   /** share of the weight on the driven axle (front-wheel drive); quattro: 1 */
   drivenAxleShare: number;
+  /** electronic top-speed limiter (km/h), e.g. 250 for the SQ7 */
+  speedLimitKmh?: number;
   /** front-wheel drive (one roller set) or quattro (both axles on rollers) */
   drive?: 'fwd' | 'awd';
+  /**
+   * manual (clutch pedal + shift modes) or automatic (torque converter lock-up acts as the clutch,
+   * shifting always like "ohne Kupplung"; a real shift program comes later)
+   */
+  transmission?: 'manual' | 'automatic';
+  /** default gear for roller pulls (the gear closest to 1:1; default 4) */
+  pullGear?: number;
   /** teeth of the driving gear on the input shaft per gear (gear whine); default from the ratios */
   meshTeeth?: readonly number[];
   /** load-dependent efficiency of gearbox + final drive per gear (direct-ish gear is best) */
@@ -240,6 +254,8 @@ export interface TurboSpec {
   /** VTG PI controller gains (per bar error) */
   vtgKp: number;
   vtgKi: number;
+  /** optional D gain (vane travel per bar/s of boost rise), 0/missing = PI only */
+  vtgKd?: number;
   /** nominal total engine air flow (kg/s) the intercooler / exhaust losses are scaled to (default 0.13) */
   flowRef?: number;
   /** exhaust manifold pressure (bar abs) above which the VTG opens to protect the engine (default 3.0) */
