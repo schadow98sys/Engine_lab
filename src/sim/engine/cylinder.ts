@@ -267,7 +267,7 @@ export class Cylinder {
     const rpm = ctx.rpm < 600 ? 600 : ctx.rpm;
     const dl = lambda - 0.92;
     const coldC = 60 - (ctx.wallTempK - 273.15 - 110);
-    let dur = ps.burnDeg * Math.pow(rpm / 2000, 0.3) * Math.pow(Math.max(0.2, this.pIvc / 1e5), -0.12) *
+    let dur = ps.burnDeg * Math.pow(rpm / 2000, 0.15) * Math.pow(Math.max(0.2, this.pIvc / 1e5), -0.12) *
       (1 + 2.2 * dl * dl) * (1 + 1.5 * Math.max(0, xr - 0.05)) * (1 + 0.004 * Math.max(0, coldC));
     dur *= 1 + 0.08 * ctx.noise;
     plan.active = true;
@@ -381,7 +381,8 @@ export class Cylinder {
     const plan = this.plan;
     const g = gammaOf(this.t);
     const pr = Math.min(1, ctx.pEm / this.p);
-    let tExh = this.t * Math.pow(pr, (g - 1) / g) * 1.12;
+    // petrol: the hot blowdown mixes with the cooler displaced gas earlier (calibrated to ~950 °C at full load)
+    let tExh = this.t * Math.pow(pr, (g - 1) / g) * (this.petrol ? 0.87 : 1.12);
     const r = this.report;
     let afterburn = 0;
     if (this.petrol && plan.active && !plan.misfire && plan.socMain >= 0) {

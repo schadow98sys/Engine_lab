@@ -159,7 +159,7 @@ export interface EngineDefinition {
     blades: number;
   };
   /** service intervals (Phase 5 uses them; stored in the engine state) */
-  service?: { oilKm: number; oilMonths: number; timingBeltKm?: number; airFilterKm: number; fuelFilterKm: number; glowPlugsKm: number };
+  service?: { oilKm: number; oilMonths: number; timingBeltKm?: number; airFilterKm: number; fuelFilterKm: number; glowPlugsKm?: number; sparkPlugsKm?: number };
 
   friction: {
     /** FMEP bar = a + b·pmax(bar) + c·Sp + d·Sp² (Chen-Flynn form) */

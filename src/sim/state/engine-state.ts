@@ -117,7 +117,10 @@ export interface ServiceIntervals {
   timingChain?: boolean;
   airFilterKm: number;
   fuelFilterKm: number;
-  glowPlugsKm: number;
+  /** diesels */
+  glowPlugsKm?: number;
+  /** petrol engines */
+  sparkPlugsKm?: number;
 }
 
 /**

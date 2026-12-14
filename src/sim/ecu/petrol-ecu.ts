@@ -218,10 +218,10 @@ export class PetrolEcu implements EngineEcu {
     } else {
       const err = this.idleTarget - this.rpmFilt;
       // integrate only near idle (pedal off), otherwise hold
-      if (inp.pedal < 1 && rpm < this.idleTarget + 600) this.idleI += 1.5e-5 * err * dt;
+      if (inp.pedal < 1 && rpm < this.idleTarget + 600) this.idleI += 5e-5 * err * dt;
       if (this.idleI < -0.03) this.idleI = -0.03;
       if (this.idleI > 0.05) this.idleI = 0.05;
-      let thrIdle = idleBase + this.idleI + 2.0e-5 * err;
+      let thrIdle = idleBase + this.idleI + 3e-5 * err;
       if (thrIdle < 0) thrIdle = 0;
       if (thrIdle > 0.2) thrIdle = 0.2;
       const thrPedal = m.throttle.lookup(rpm, inp.pedal) / 100;
@@ -319,6 +319,13 @@ export class PetrolEcu implements EngineEcu {
     // --- spark ---
     const overrunIgn = running && inp.pedal < 0.5 && rpm > this.idleTarget + 300;
     let ign = overrunIgn ? m.ignOverrun.lookup(rpm) : m.ign.lookup(rpm, inp.mapBarAbs) + m.ignIat.lookup(inp.iatC);
+    // idle: fast speed control over the spark (torque reserve from the retarded idle spark)
+    if (running && inp.pedal < 1 && rpm < this.idleTarget + 400) {
+      let d = (this.idleTarget - this.rpmFilt) * 0.03;
+      if (d > 8) d = 8;
+      if (d < -8) d = -8;
+      ign += d;
+    }
     // cold engine: a little more advance (slow burn)
     if (inp.coolantC < 60) ign += (60 - inp.coolantC) * 0.04;
     if (inp.cranking) ign = 5;
