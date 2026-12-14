@@ -8,6 +8,8 @@ const INJ: Record<InjectionSystem, string> = {
   'pumpe-duese': 'Pumpe-Düse',
   'common-rail-solenoid': 'CR Magnetventil',
   'common-rail-piezo': 'CR Piezo',
+  'petrol-port': 'Saugrohr',
+  'petrol-direct': 'Direkteinspritzung',
   'distributor-pump': 'Verteilerpumpe VP44',
 };
 

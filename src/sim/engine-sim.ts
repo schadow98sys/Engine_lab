@@ -1,7 +1,9 @@
 import type { EngineDefinition } from '../data/engines/types';
-import { AMB, LHV_DIESEL, PS_PER_W, R_AIR } from './constants';
+import { AFR_STOICH_PETROL, AMB, LHV_DIESEL, LHV_PETROL, PS_PER_W, R_AIR } from './constants';
 import { Dyno, type DynoMode } from './dyno';
-import { DieselEcu, type FuelLimiter } from './ecu/diesel-ecu';
+import { DieselEcu } from './ecu/diesel-ecu';
+import type { EcuInputs, EngineEcu, FuelLimiter } from './ecu/ecu';
+import { PetrolEcu } from './ecu/petrol-ecu';
 import { Cylinder, type CylinderContext } from './engine/cylinder';
 import { CrankGeometry } from './engine/geometry';
 import { ThermalModel } from './engine/thermal';
@@ -145,6 +147,38 @@ export interface SimSnapshot {
   /** damaged gear (0 = none), gearbox whine from damage 0..1 */
   damagedGear: number;
   gearWhine: number;
+  // --- petrol (Phase 4b) ---
+  petrol: boolean;
+  /** throttle opening %, charge pressure before the throttle (bar abs) */
+  throttlePct: number;
+  chargeBarAbs: number;
+  /** lambda target of the ECU (petrol), closed-loop trim %, closed loop active */
+  lambdaTarget: number;
+  clTrimPct: number;
+  clActive: boolean;
+  /** injector duty % (of the cycle / DI window) and pulse width (ms) */
+  injDutyPct: number;
+  pulseMs: number;
+  /** knock: max retard over all cylinders (°), per cylinder, sensor signal / threshold, events counter */
+  knockRetardMax: number;
+  knockRetard: number[];
+  knockSignal: number;
+  knockThreshold: number;
+  knockEvents: number;
+  /** strongest knock intensity of the recent cycles (0 = none) */
+  knockLevel: number;
+  /** wastegate pre-control duty %, actual wastegate opening % */
+  wgDutyPct: number;
+  /** blow-off valve opening 0…1 and its dumped air (kg/s) */
+  bovOpen: number;
+  bovFlow: number;
+  revCut: boolean;
+  overrunCut: boolean;
+  /** share of fuel still burning in the exhaust (late timing) 0…1 */
+  afterburn: number;
+  /** octane (ROZ) of the fuel in the tank */
+  ron: number;
+  sparkOk: boolean;
 }
 
 /**
@@ -177,7 +211,17 @@ export class EngineSim {
   readonly def: EngineDefinition;
   readonly geo: CrankGeometry;
   readonly cylinders: Cylinder[];
-  readonly ecu: DieselEcu;
+  readonly ecu: EngineEcu;
+  /** the same ECU typed as petrol (null for diesels) */
+  readonly petrolEcu: PetrolEcu | null;
+  /** fuel octane (Settings, Phase 4b): ROZ 91/95/98/102 */
+  ron = 98;
+  private readonly ecuIn: EcuInputs;
+  private readonly zeroRetard: Float64Array;
+  private knockLevel = 0;
+  private readonly knockCyl: Float64Array;
+  private afterburnAvg = 0;
+  private readonly lhv: number;
   readonly turbo: TurboSystem;
   readonly thermal: ThermalModel;
   readonly dyno = new Dyno();
@@ -250,16 +294,26 @@ export class EngineSim {
       const order = def.firingOrder.indexOf(c);
       this.cylinders.push(new Cylinder(def, this.geo, c - 1, order * spacing, trims[(c - 1) % trims.length]));
     }
-    this.ecu = new DieselEcu(def);
+    this.petrolEcu = def.fuel === 'petrol' ? new PetrolEcu(def) : null;
+    this.ecu = this.petrolEcu ?? new DieselEcu(def);
+    this.lhv = def.fuel === 'petrol' ? LHV_PETROL : LHV_DIESEL;
+    this.zeroRetard = new Float64Array(def.cylinders);
+    this.knockCyl = new Float64Array(def.cylinders);
+    this.ecuIn = { rpm: 0, pedal: 0, coolantC: 20, airMgPerCyl: 0, mapBarAbs: 1, egtC: 20, fuelEnable: false, cranking: false, iatC: 20, lambda: 99 };
     this.turbo = new TurboSystem(def);
     this.thermal = new ThermalModel(def);
     this.totalInertia = def.inertia + this.dyno.inertia;
-    this.maxMg = Math.max(...def.ecu.tables['fuel.torque'].v);
+    if (def.fuel === 'petrol') {
+      // full load ≈ max boost target at λ 0.85
+      const vd = (Math.PI / 4) * def.bore * def.bore * def.stroke;
+      const pMax = Math.max(...def.ecu.tables['boost.target'].v);
+      this.maxMg = (pMax * 1e5 * vd * 0.95 / (R_AIR * 315)) * 1e6 / (AFR_STOICH_PETROL * 0.85);
+    } else this.maxMg = Math.max(...def.ecu.tables['fuel.torque'].v);
     this.ctx = {
       rpm: 0, pIm: AMB.p, tIm: AMB.t, pEm: AMB.p, ve: 0.9, mg: 0, mgCommand: 0, soiBtdc: 0, pilotSepDeg: 8, egr: 0, injPressureBar: 0,
-      wallTempK: 400, misfireTempK: 700, noise: 0,
+      wallTempK: 400, misfireTempK: 700, noise: 0, ignBtdc: 0, knockRetard: this.zeroRetard, ron: 98, sparkOk: true,
     };
-    this.learner = new VtgLearner(this.ecu.maps.vtg);
+    this.learner = new VtgLearner(this.ecu.maps.byId.get(def.fuel === 'petrol' ? 'boost.wg' : 'boost.vtg')!);
     this.soiSearch = new SoiSearch();
     const w = def.warnings;
     this.soiSearch.limits = { pMaxBar: w.pMaxBar[0], rateBarPerDeg: w.pRiseBarPerDeg[0], egtC: w.egtC[0] + 20 };
@@ -270,6 +324,7 @@ export class EngineSim {
     this.dIn = {
       dt: 0, rpm: 0, running: false, coolantC: 20, oilC: 20, oilPressureBar: 0, mapBarAbs: 1, turboRpm: 0, turboMaxRpm: def.turbo.maxRpm,
       egtC: 20, soiBtdc: 0, mg: 0, torqueNm: 0, pMax: new Float64Array(def.cylinders), tExhC: new Float64Array(def.cylinders), clutchTempC: 0,
+      knock: this.knockCyl,
     };
     this.dyno.pullEnd = def.governor.startRpm;
     this.dyno.maxTorque = Math.max(800, Math.round(def.rated.torqueNm * 1.6));
@@ -296,6 +351,9 @@ export class EngineSim {
     this.tExhAvg = AMB.t;
     this.lambdaAvg = 99;
     this.smokeK = 0;
+    this.knockLevel = 0;
+    this.knockCyl.fill(0);
+    this.afterburnAvg = 0;
     this.lights.reset();
     this.drive?.reset();
     for (const c of this.cylinders) {
@@ -336,6 +394,11 @@ export class EngineSim {
   stop(): void {
     this.fuelEnable = false;
     this.starterOn = false;
+  }
+
+  /** fuel octane (ROZ), petrol only */
+  setRon(ron: number): void {
+    this.ron = Math.min(110, Math.max(85, ron));
   }
 
   setPedal(pct: number): void {
@@ -426,11 +489,20 @@ export class EngineSim {
     const tCharge = turbo.tIm * (1 - egr) + 400 * egr;
     const airKgPerCyl = ((ve * turbo.pIm * this.geo.displacement) / (R_AIR * tCharge)) * (1 - egr);
     this.airMg = airKgPerCyl * 1e6;
-    this.ecu.step(dt, {
-      rpm, pedal: pedalLim, coolantC: thermal.coolant, airMgPerCyl: this.airMg,
-      mapBarAbs: turbo.pIm / 1e5, egtC: thermal.egt,
-      fuelEnable: this.fuelEnable && this.keyOn, cranking,
-    });
+    const ei = this.ecuIn;
+    ei.rpm = rpm;
+    ei.pedal = pedalLim;
+    ei.coolantC = thermal.coolant;
+    ei.airMgPerCyl = this.airMg;
+    ei.mapBarAbs = turbo.pIm / 1e5;
+    ei.egtC = thermal.egt;
+    ei.fuelEnable = this.fuelEnable && this.keyOn;
+    ei.cranking = cranking;
+    ei.iatC = turbo.tIm - 273.15;
+    ei.lambda = this.lambdaAvg;
+    this.ecu.step(dt, ei);
+    const pe = this.petrolEcu;
+    if (pe) turbo.throttle = pe.throttle;
     const cycles = rpm / 120; // per second per cylinder
     const mAir = airKgPerCyl * def.cylinders * cycles;
     const mFuel = this.ecu.mgActual * 1e-6 * def.cylinders * cycles;
@@ -451,6 +523,12 @@ export class EngineSim {
     ctx.wallTempK = thermal.coolant + 273.15 + (rpm > 300 ? 110 : 40);
     ctx.misfireTempK = this.glowRemaining > 0 || (cranking && thermal.coolant < 40) ? 650 : 700;
     ctx.noise = this.rng() * 2 - 1;
+    if (pe) {
+      ctx.ignBtdc = this.ecu.soiBtdc;
+      ctx.knockRetard = pe.knockRetard;
+      ctx.ron = this.ron;
+      ctx.sparkOk = pe.sparkOk;
+    }
 
     const dDeg = (this.omega * dt * 180) / Math.PI;
     const oldCrank = this.crank;
@@ -473,9 +551,17 @@ export class EngineSim {
         this.injPressure = r.injPressureBar;
         this.pMaxAll += (r.pMaxBar - this.pMaxAll) * 0.25;
         this.rateMaxAll += (r.combustionRateMax - this.rateMaxAll) * 0.25;
+        if (pe) {
+          pe.onCycle(i, r);
+          this.knockCyl[i] += (r.knock - this.knockCyl[i]) * 0.2;
+          if (r.knock > this.knockLevel) this.knockLevel = r.knock;
+          this.afterburnAvg += (r.afterburn - this.afterburnAvg) * 0.3;
+        }
       }
     }
-    const smokeTarget = this.lambdaAvg < 50 && rpm > 100 ? smokeOpacity(this.lambdaAvg) : 0;
+    if (pe) this.knockLevel *= Math.max(0, 1 - dt / 0.5);
+    // petrol: no diesel soot; very rich mixtures only darken the exhaust a little
+    const smokeTarget = this.lambdaAvg < 50 && rpm > 100 ? (pe ? (this.lambdaAvg < 0.75 ? 0.3 : 0.03) : smokeOpacity(this.lambdaAvg)) : 0;
     this.smokeK += (smokeTarget - this.smokeK) * Math.min(1, dt / 0.3);
     if (rpm < 30) {
       this.tExhAvg += (thermal.coolant + 273.15 - this.tExhAvg) * Math.min(1, dt / 3);
@@ -541,7 +627,7 @@ export class EngineSim {
     turbo.eBoostCmd = this.ecu.eBoostCmd;
     turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, AMB.t, this.ecu.vtgPilot);
     thermal.extraCoolantW = rpm > 300 ? fx.coolantHeatW * Math.min(1, rpm / 2000) : 0;
-    thermal.step(dt, mFuel * LHV_DIESEL, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
+    thermal.step(dt, mFuel * this.lhv, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
 
     this.time += dt;
   }
@@ -549,7 +635,9 @@ export class EngineSim {
   /** slow bookkeeping (learning, quick tune), called once per worker tick */
   tools(dt: number): void {
     const running = this.runState === 'run';
-    this.learner.update(dt, running, this.rpmAvg, this.ecu.mgCommand, this.ecu.boostTargetBar, this.turbo.pIm / 1e5, this.turbo.vtg);
+    // petrol: the wastegate map is over (rpm, boost target) and the controller works on the charge pressure
+    const pe = this.petrolEcu;
+    this.learner.update(dt, running, this.rpmAvg, pe ? this.ecu.boostTargetBar : this.ecu.mgCommand, this.ecu.boostTargetBar, this.turbo.pCh / 1e5, this.turbo.vtg);
     this.soiSearch.update(dt, this);
     this.updateDamage(dt, running);
   }
@@ -668,6 +756,9 @@ export class EngineSim {
       clutchPedal: 0, clutchLocked: false, slipPct: 0, clutchTempC: 40, clutchTorqueNm: 0, speedKmh: 0, targetKmh: 60, wheelOmega: 0,
       wheelNm: 0, wheelPs: 0, rollerPhase: '', rollerPullFinished: false, coastC0: 0, coastC1: 0, coastValid: false,
       grindCount: 0, shiftHint: '', shiftHintCount: 0, damagedGear: 0, gearWhine: 0,
+      petrol: !!this.petrolEcu, throttlePct: 0, chargeBarAbs: 1, lambdaTarget: 1, clTrimPct: 0, clActive: false, injDutyPct: 0, pulseMs: 0,
+      knockRetardMax: 0, knockRetard: new Array<number>(n).fill(0), knockSignal: 0, knockThreshold: 1, knockEvents: 0, knockLevel: 0,
+      wgDutyPct: 0, bovOpen: 0, bovFlow: 0, revCut: false, overrunCut: false, afterburn: 0, ron: 98, sparkOk: true,
     };
     const rpm = this.rpm;
     s.t = this.time;
@@ -779,6 +870,37 @@ export class EngineSim {
       s.shiftHint = dr.ev.hint;
       s.shiftHintCount = dr.ev.hintCount;
       if (dr.stand === 'roller') s.pedalEffective = dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal;
+    }
+    const pe = this.petrolEcu;
+    s.chargeBarAbs = this.turbo.pCh / 1e5;
+    s.ron = this.ron;
+    if (pe) {
+      s.throttlePct = pe.throttle * 100;
+      s.lambdaTarget = pe.lambdaTarget;
+      s.lambdaMin = pe.lambdaTarget;
+      s.clTrimPct = pe.clTrim * 100;
+      s.clActive = pe.clActive;
+      s.injDutyPct = pe.injDutyPct;
+      s.pulseMs = pe.pulseMs;
+      let kr = 0;
+      for (let i = 0; i < n; i++) {
+        s.knockRetard[i] = pe.knockRetard[i];
+        if (pe.knockRetard[i] > kr) kr = pe.knockRetard[i];
+      }
+      s.knockRetardMax = kr;
+      s.knockSignal = pe.knockSignal;
+      s.knockThreshold = pe.knockThreshold;
+      s.knockEvents = pe.knockEvents;
+      s.knockLevel = this.knockLevel;
+      s.wgDutyPct = pe.wgDutyPct;
+      s.bovOpen = this.turbo.bovOpen;
+      s.bovFlow = this.turbo.bovFlow;
+      s.revCut = pe.revCut;
+      s.overrunCut = pe.overrunCut;
+      s.afterburn = this.afterburnAvg;
+      s.sparkOk = pe.sparkOk;
+      s.injPressureBar = pe.injPressureBar;
+      s.governorActive = pe.revCut;
     }
     s.ambientMbar = AMB.p / 100;
     s.ambientC = AMB.t - 273.15;

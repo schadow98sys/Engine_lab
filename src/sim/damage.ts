@@ -53,6 +53,8 @@ export interface DamageInputs {
   tExhC: Float64Array;
   /** clutch lining temperature (°C), 0 if no drivetrain */
   clutchTempC: number;
+  /** petrol: per cylinder knock intensity (smoothed over the last cycles, 0 = none) */
+  knock: Float64Array;
 }
 
 export interface DamageEvent {
@@ -109,6 +111,13 @@ export const LIMITS = {
   gasketCoolantC: 115,
   /** clutch lining: wear starts above this temperature (°C) */
   clutchOnsetC: 250,
+  /**
+   * petrol knock: the pressure waves erode the piston crown / top land and heat it.
+   * Light knock (< onset, what the knock control allows for a moment) does nothing.
+   */
+  knockOnset: 0.06,
+  knockRate: 0.9,
+  knockHeatC: 500,
 };
 
 /** effects for the physics / audio, derived from the stages (read by EngineSim each step) */
@@ -159,6 +168,9 @@ export class DamageModel {
   private readonly overTime: Float64Array;
   private readonly worst: Worst[];
   readonly pistonTemp: Float64Array;
+  /** a cylinder's piston load came (also) from knock – for the damage report */
+  private readonly knockSeen: Uint8Array;
+  private readonly petrol: boolean;
   readonly fx: DamageEffects;
   /** damage switched off: loads and warnings still run, stages never advance */
   enabled = true;
@@ -190,6 +202,8 @@ export class DamageModel {
     this.overTime = new Float64Array(np);
     this.worst = this.parts.map(() => ({ value: 0, rpm: 0, mg: 0, soi: 0, egt: 0, pmax: 0, boost: 0, torque: 0, coolant: 0, oil: 0 }));
     this.pistonTemp = new Float64Array(this.n).fill(90);
+    this.knockSeen = new Uint8Array(this.n);
+    this.petrol = def.fuel === 'petrol';
     // deterministic per-cylinder cooling differences (inner cylinders run hotter in an inline-4)
     this.heatFactor = def.damage.cylinderHeat;
     this.L = { ...LIMITS, ...def.damage.limits };
@@ -225,6 +239,7 @@ export class DamageModel {
     this.clutchWorstC = 0;
     for (const w of this.worst) w.value = 0;
     this.pistonTemp.fill(90);
+    this.knockSeen.fill(0);
     this.failureText = '';
     this.events.length = 0;
     this.applyEffects();
@@ -279,10 +294,17 @@ export class DamageModel {
     // --- pistons: crown temperature (first order), creep above onset ---
     for (let c = 0; c < n; c++) {
       const egt = x.running ? x.tExhC[c] : x.coolantC;
-      const target = x.coolantC + (L.pistonA * (egt - x.coolantC) + L.pistonB * Math.max(0, x.pMax[c] - 140)) * this.heatFactor[c];
+      const kn = x.running ? x.knock[c] : 0;
+      const target = x.coolantC + (L.pistonA * (egt - x.coolantC) + L.pistonB * Math.max(0, x.pMax[c] - 140) + L.knockHeatC * kn) * this.heatFactor[c];
       this.pistonTemp[c] += (target - this.pistonTemp[c]) * Math.min(1, dt / L.pistonTau);
       const tc = this.pistonTemp[c];
       const i = c;
+      if (kn > L.knockOnset) {
+        // continuous heavy knock: erosion of the crown edge, scales with the knock energy
+        this.load[i] += (kn - L.knockOnset) * L.knockRate * dt;
+        this.knockSeen[c] = 1;
+        this.note(i, tc, x);
+      }
       if (tc > L.pistonOnsetC) {
         const rate = (Math.exp((tc - L.pistonOnsetC) / L.pistonScaleC) - 1) / L.pistonRateDiv;
         this.load[i] += rate * dt;
@@ -396,13 +418,20 @@ export class DamageModel {
     const p = this.parts[i];
     const w = this.worst[i];
     const t = this.overTime[i];
-    const at = `bei ${w.rpm.toFixed(0)} rpm, ${w.mg.toFixed(1)} mg/Hub, Spritzbeginn ${w.soi.toFixed(1)}° v.OT`;
+    const at = this.petrol
+      ? `bei ${w.rpm.toFixed(0)} rpm, ${w.boost.toFixed(2)} bar abs, Zündung ${w.soi.toFixed(1)}° v.OT`
+      : `bei ${w.rpm.toFixed(0)} rpm, ${w.mg.toFixed(1)} mg/Hub, Spritzbeginn ${w.soi.toFixed(1)}° v.OT`;
     let title = '';
     let reason = '';
     let fatal = false;
     switch (p.kind) {
       case 'piston':
         title = stage === 1 ? `${p.label} angeschmolzen` : `${p.label}: Loch im Kolbenboden`;
+        if (this.knockSeen[p.cyl]) {
+          title = stage === 1 ? `${p.label}: Klopfschaden (Feuersteg angefressen)` : `${p.label}: Kolben durch Klopfen zerstört`;
+          reason = `Dauerhaftes Klopfen ${at}: Die Druckwellen fressen die Kolbenkante weg und heizen den Boden auf (~${w.value.toFixed(0)} °C). Zu früh gezündet, zu viel Ladedruck, zu heiße Ladeluft oder zu wenig Oktan.`;
+          break;
+        }
         reason = `Kolbenboden bis ~${w.value.toFixed(0)} °C (Grenze ${this.L.pistonOnsetC} °C), ${t.toFixed(0)} s darüber. Ursache: Abgastemperatur ${w.egt.toFixed(0)} °C und Spitzendruck ${w.pmax.toFixed(0)} bar ${at}.`;
         break;
       case 'rod':

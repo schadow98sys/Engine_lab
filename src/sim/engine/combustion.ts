@@ -40,6 +40,10 @@ export class CombustionPlan {
   injDurationDeg = 10;
   pilotDuration = 10;
   misfire = false;
+  /** petrol: spark ignition (socMain = spark + flame kernel, all fuel burns premixed) */
+  spark = false;
+  /** petrol: knock (end-gas autoignition) at ψ, -1 = none. The unburnt rest is released at once. */
+  knockPsi = -1;
 
   reset(): void {
     this.active = false;
@@ -50,11 +54,20 @@ export class CombustionPlan {
     this.socMain = -1;
     this.socPilot = -1;
     this.misfire = false;
+    this.spark = false;
+    this.knockPsi = -1;
+  }
+
+  /** burnt fraction of the main charge at ψ (0…1) */
+  burnt(psi: number): number {
+    if (!this.active || this.misfire || this.qMain <= 0) return 0;
+    return this.released(psi) / (this.qMain + this.qPilot);
   }
 
   /** cumulative heat released (J) at ψ */
   released(psi: number): number {
     if (!this.active || this.misfire) return 0;
+    if (this.knockPsi >= 0 && psi >= this.knockPsi) return this.qMain + this.qPilot;
     let q = 0;
     if (this.socPilot >= 0 && this.qPilot > 0) {
       q += this.qPilot * wiebe(psi, this.socPilot, this.pilotDuration, 1.5);

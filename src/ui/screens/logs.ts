@@ -258,6 +258,7 @@ export class LogsScreen {
     const v = (id: string) => b.get(this.idx.get(id)!, i);
     const axes: Record<AxisKind, number> = {
       rpm: v('rpm'), pedal: v('pedal'), mg: v('mg'), air: v('air'), coolant: v('coolant'), map: v('boost') + 1.013,
+      iat: v('iat'), dmap: 0, boost: v('boostTarget') + 1.013,
     };
     this.tableMenu.classList.add('hidden');
     this.app.openTuneAt(tableId, axes);

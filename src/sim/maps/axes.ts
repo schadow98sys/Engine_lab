@@ -12,5 +12,8 @@ export const AXES: Record<AxisKind, AxisInfo> = {
   mg: { label: 'Menge', unit: 'mg', format: (v) => String(Math.round(v)) },
   air: { label: 'Luftmasse', unit: 'mg/Hub', format: (v) => String(Math.round(v)) },
   coolant: { label: 'Kühlmittel', unit: '°C', format: (v) => String(Math.round(v)) },
-  map: { label: 'Ladedruck', unit: 'bar', format: (v) => v.toFixed(1) },
+  map: { label: 'Saugrohrdruck', unit: 'bar abs', format: (v) => v.toFixed(1) },
+  iat: { label: 'Ansaugluft', unit: '°C', format: (v) => String(Math.round(v)) },
+  dmap: { label: 'Druckanstieg', unit: 'bar/s', format: (v) => v.toFixed(1) },
+  boost: { label: 'Ladedruck-Soll', unit: 'bar abs', format: (v) => v.toFixed(1) },
 };

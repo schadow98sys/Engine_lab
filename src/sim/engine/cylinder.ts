@@ -1,5 +1,5 @@
 import type { EngineDefinition } from '../../data/engines/types';
-import { AMB, AFR_STOICH_DIESEL, LHV_DIESEL, R_AIR } from '../constants';
+import { AMB, AFR_STOICH_DIESEL, AFR_STOICH_PETROL, LHV_DIESEL, LHV_PETROL, R_AIR } from '../constants';
 import { CombustionPlan, ignitionDelayMs } from './combustion';
 import { degPerMs as degPerMsOf } from './injection';
 import type { CrankGeometry } from './geometry';
@@ -28,6 +28,15 @@ export interface CylinderContext {
   misfireTempK: number;
   /** -1..1 random number for cycle-to-cycle variation */
   noise: number;
+  // --- petrol (Phase 4b) ---
+  /** spark advance from the ECU (° BTDC), before the per-cylinder knock retard */
+  ignBtdc: number;
+  /** knock control retard per cylinder (°) */
+  knockRetard: Float64Array;
+  /** fuel octane (ROZ) */
+  ron: number;
+  /** coil had enough dwell for a spark */
+  sparkOk: boolean;
 }
 
 /** Result of one completed combustion cycle, reported at exhaust valve opening. */
@@ -44,6 +53,12 @@ export interface CycleReport {
   tExhK: number;
   injPressureBar: number;
   egr: number;
+  /** petrol: knock intensity of this cycle (0 = none, ~0.1 light, >0.5 heavy) */
+  knock: number;
+  /** petrol: fuel energy share still unburnt when the exhaust valve opens (late timing → pops) */
+  afterburn: number;
+  /** petrol: spark advance actually used (° BTDC) */
+  ignBtdc: number;
 }
 
 const PSI_TDC_OFFSET = 720; // helper for wrap
@@ -70,6 +85,15 @@ export class Cylinder {
   private readonly exhaustStrokeEndPhi: number;
   /** fixed per-cylinder fuel trim (injector tolerance) */
   private readonly trim: number;
+  private readonly petrol: boolean;
+  private readonly afrStoich: number;
+  private readonly lhv: number;
+  /** knock (Livengood-Wu integral) state of the current cycle */
+  private knockInt = 0;
+  private knockI = 0;
+  private pIvc = AMB.p;
+  private tIvc = 300;
+  private ignUsed = 0;
 
   p = AMB.p;
   t = 300;
@@ -99,13 +123,16 @@ export class Cylinder {
     this.index = index;
     this.tdcOffset = tdcOffset;
     this.trim = trim;
+    this.petrol = def.fuel === 'petrol';
+    this.afrStoich = this.petrol ? AFR_STOICH_PETROL : AFR_STOICH_DIESEL;
+    this.lhv = this.petrol ? LHV_PETROL : LHV_DIESEL;
     this.ivc = def.valveTiming.ivc;
     this.tdcPsi = PSI_TDC_OFFSET - this.ivc;
     this.evoPsi = this.tdcPsi + def.valveTiming.evo;
     this.exhaustStrokeEndPhi = 360;
     this.report = {
       cylinder: index, pEvoBar: 1, pMaxBar: 1, combustionRateMax: 0, mg: 0, lambda: 99,
-      misfire: false, tExhK: 300, injPressureBar: 0, egr: 0,
+      misfire: false, tExhK: 300, injPressureBar: 0, egr: 0, knock: 0, afterburn: 0, ignBtdc: 0,
     };
   }
 
@@ -184,7 +211,15 @@ export class Cylinder {
     this.mFuel = mgInj * 1e-6;
     // holed piston: the fuel is injected but hardly burns (it leaves as smoke)
     const mg = mgInj * this.burn;
+    this.knockInt = 0;
+    this.knockI = 0;
+    this.pIvc = this.p;
+    this.tIvc = this.t;
     if (mg <= 0.05) return;
+    if (this.petrol) {
+      this.startPetrol(ctx, mg, xr);
+      return;
+    }
 
     const inj = def.injection;
     const lambda = this.mAir / (AFR_STOICH_DIESEL * this.mFuel);
@@ -209,8 +244,52 @@ export class Cylinder {
     plan.diffusionDuration = (plan.injDurationDeg + 2.2 * degPerMs + 10) * (1 + 0.8 * egr);
   }
 
+  /**
+   * Spark-ignition cycle: premixed charge, spark at ign° BTDC, Wiebe burn whose duration depends on
+   * speed (turbulence), density, mixture and residual gas. No ignition delay chemistry like the diesel.
+   */
+  private startPetrol(ctx: CylinderContext, mg: number, xr: number): void {
+    const ps = this.def.petrol!;
+    const plan = this.plan;
+    const mFuel = mg * 1e-6;
+    const lambda = this.mAir / (AFR_STOICH_PETROL * mFuel);
+    // rich: not enough oxygen, part of the fuel only reaches CO (≈ 30 % of its heating value)
+    const eta = lambda >= 1 ? 0.975 : 0.975 * (lambda + 0.3 * (1 - lambda));
+    const lean = lambda > 1.3 ? (lambda - 1.3) / 0.35 : 0;
+    // misfire: no spark, mixture outside the flammability limits, ragged lean burn
+    if (!ctx.sparkOk || lambda < 0.5 || lambda > 1.65 || (lean > 0 && ctx.noise > 1 - lean)) {
+      plan.active = true;
+      plan.misfire = true;
+      return;
+    }
+    const ign = ctx.ignBtdc - ctx.knockRetard[this.index];
+    this.ignUsed = ign;
+    const rpm = ctx.rpm < 600 ? 600 : ctx.rpm;
+    const dl = lambda - 0.92;
+    const coldC = 60 - (ctx.wallTempK - 273.15 - 110);
+    let dur = ps.burnDeg * Math.pow(rpm / 2000, 0.3) * Math.pow(Math.max(0.2, this.pIvc / 1e5), -0.12) *
+      (1 + 2.2 * dl * dl) * (1 + 1.5 * Math.max(0, xr - 0.05)) * (1 + 0.004 * Math.max(0, coldC));
+    dur *= 1 + 0.08 * ctx.noise;
+    plan.active = true;
+    plan.spark = true;
+    plan.qPilot = 0;
+    plan.qMain = mFuel * this.lhv * eta;
+    plan.soiMain = this.tdcPsi - ign;
+    plan.soiPilot = -1;
+    plan.injDurationDeg = 0;
+    plan.premixFraction = 1;
+    plan.premixDuration = dur;
+    plan.diffusionDuration = dur;
+  }
+
   private ignite(isPilot: boolean, ctx: CylinderContext): void {
     const plan = this.plan;
+    if (plan.spark) {
+      // flame kernel: ~0.25 ms + a few degrees before the burn is measurable
+      plan.socMain = plan.soiMain + 3 + 0.25 * degPerMsOf(ctx.rpm);
+      plan.premixFraction = 1;
+      return;
+    }
     const pBar = this.p / 1e5;
     // Only the main injection decides about a misfire; a pilot into cold air simply ignites late.
     if (!isPilot && this.t < ctx.misfireTempK) {
@@ -264,6 +343,7 @@ export class Cylinder {
       this.p = (this.m * R_AIR * t) / v1;
     }
     this.t = t;
+    if (plan.spark && plan.knockPsi < 0 && plan.socMain >= 0) this.knockStep(b, dt, ctx);
     if (this.leakPerDeg > 0 && this.p > ctx.pIm) {
       // blow-by / gasket leak: mass escapes, temperature stays → pressure drops with it
       const f = Math.exp(-this.leakPerDeg * (b - a));
@@ -278,19 +358,46 @@ export class Cylinder {
     }
   }
 
+  /**
+   * End-gas autoignition (Livengood-Wu integral with the Douaud-Eyzat delay): the unburnt mixture
+   * is compressed by the piston and the flame. If it self-ignites before the flame arrives, the rest
+   * burns at once → pressure spike + ringing = knock. Intensity grows with the unburnt share and pressure.
+   */
+  private knockStep(psi: number, dt: number, ctx: CylinderContext): void {
+    const xb = this.plan.burnt(psi);
+    if (xb > 0.97) return;
+    const pAtm = this.p / 101325;
+    const tu = this.tIvc * Math.pow(this.p / this.pIvc, 0.26);
+    const tauS = 0.01768 * Math.pow(ctx.ron / 100, 3.402) * Math.pow(pAtm, -1.7) * Math.exp(3800 / tu) * this.def.petrol!.knockFactor;
+    this.knockInt += dt / tauS;
+    if (this.knockInt >= 1 && xb > 0.02) {
+      this.plan.knockPsi = psi;
+      this.knockI = (1 - xb) * (this.p / 1e5) / 40;
+    }
+  }
+
   private exhaustValveOpens(ctx: CylinderContext): void {
     this.closed = false;
     const plan = this.plan;
     const g = gammaOf(this.t);
     const pr = Math.min(1, ctx.pEm / this.p);
-    const tExh = this.t * Math.pow(pr, (g - 1) / g) * 1.12;
+    let tExh = this.t * Math.pow(pr, (g - 1) / g) * 1.12;
     const r = this.report;
+    let afterburn = 0;
+    if (this.petrol && plan.active && !plan.misfire && plan.socMain >= 0) {
+      afterburn = 1 - plan.burnt(this.evoPsi);
+      // what still burns in the manifold heats the exhaust (late timing = hot EGT, pops)
+      if (afterburn > 0) tExh += (afterburn * plan.qMain * 0.6) / (this.m * 1150);
+    }
+    r.knock = this.knockI;
+    r.afterburn = afterburn;
+    r.ignBtdc = this.ignUsed;
     r.egr = this.egr;
     r.pEvoBar = this.p / 1e5;
     r.pMaxBar = this.pMax / 1e5;
     r.combustionRateMax = this.rateMax;
     r.mg = this.mFuel * 1e6;
-    r.lambda = this.mFuel > 0 ? this.mAir / (AFR_STOICH_DIESEL * this.mFuel) : 99;
+    r.lambda = this.mFuel > 0 ? this.mAir / (this.afrStoich * this.mFuel) : 99;
     r.misfire = plan.misfire || (plan.active && plan.socMain < 0);
     r.tExhK = tExh;
     r.injPressureBar = plan.active ? this.injPressure : 0;

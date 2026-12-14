@@ -23,6 +23,7 @@ interface TileView {
 const TILE_LABEL: Record<TileId, string> = {
   rpm: 'RPM', boost: 'BOOST', lambda: 'LAMBDA', soi: 'SOI', mg: 'MENGE', egt: 'EGT', vtg: 'VTG', egr: 'AGR',
   air: 'LUFT', pmax: 'P MAX', duration: 'DAUER', coolant: 'KÜHLM.', pedal: 'PEDAL', pilot: 'PILOT', rail: 'RAIL', charge: 'LADER 2',
+  map: 'MAP', knock: 'KNOCK', duty: 'INJ DUTY', cltrim: 'CL TRIM', throttle: 'DROSSEL', wg: 'WG',
 };
 
 /** quick-tune lambda targets */
@@ -320,6 +321,9 @@ export class TuneScreen {
       case 'air': return s.airMg;
       case 'coolant': return s.coolantC;
       case 'map': return s.mapBarAbs;
+      case 'iat': return s.iatC;
+      case 'dmap': return 0;
+      case 'boost': return s.boostTargetBar + s.ambientMbar / 1000;
     }
   }
 

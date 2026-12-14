@@ -2,7 +2,7 @@ import type { TableData } from '../../sim/maps/types';
 import type { Table2D } from '../../sim/table';
 
 export type FuelType = 'diesel' | 'petrol';
-export type InjectionSystem = 'pumpe-duese' | 'common-rail-solenoid' | 'common-rail-piezo' | 'distributor-pump';
+export type InjectionSystem = 'pumpe-duese' | 'common-rail-solenoid' | 'common-rail-piezo' | 'distributor-pump' | 'petrol-port' | 'petrol-direct';
 
 /** Sound layer gains/tones. 1.0 = calibrated default. Exportable from the sound debug panel. */
 export interface SoundProfile {
@@ -88,6 +88,12 @@ export interface EngineDefinition {
     /** fixed per-cylinder delivery tolerance (distributor pump spreads more than unit injectors) */
     cylinderTrims?: readonly number[];
   };
+
+  /**
+   * Petrol engines (Phase 4b): throttle, spark, knock, fuel system. Diesels leave it out.
+   * The `injection` block is still filled (system 'petrol-port' / 'petrol-direct', no pilot) so shared code keeps working.
+   */
+  petrol?: PetrolSpec;
 
   /** volumetric efficiency over rpm (x) and intake manifold bar abs (y): physics, not ECU */
   ve: Table2D;
@@ -191,6 +197,31 @@ export interface EngineDefinition {
   drivetrain?: DrivetrainSpec;
 }
 
+/** Spark-ignition specifics (Phase 4b). */
+export interface PetrolSpec {
+  /** port injection (intake manifold, ~4 bar) or direct injection (high-pressure pump + rail) */
+  injection: 'port' | 'direct';
+  /** injector static flow at the nominal pressure (mg per ms) */
+  injectorMgPerMs: number;
+  /** port: regulated pressure (bar); direct: max rail pressure (bar) */
+  fuelPressureBar: number;
+  /** direct: high-pressure pump delivery per crank revolution at full stroke (mg) */
+  hpPumpMgPerRev?: number;
+  /** throttle body bore (m) */
+  throttleDiameter: number;
+  /** air volume between throttle and intake valves (m³) */
+  manifoldVolume: number;
+  /** combustion duration 0 → 99.9 % (°CA) at 2000 rpm, full load, λ 0.9 */
+  burnDeg: number;
+  /**
+   * knock resistance of the combustion chamber (turbulence, squish, cooling): multiplies the
+   * Douaud-Eyzat autoignition delay. Calibrated so the series map sits just below audible knock on ROZ 98.
+   */
+  knockFactor: number;
+  /** blow-off (diverter) valve between compressor outlet and inlet */
+  bov: boolean;
+}
+
 /** Vehicle and gearbox data (Phase 3b). Sources in the engine file. */
 export interface DrivetrainSpec {
   vehicle: string;
@@ -258,6 +289,11 @@ export interface TurboSpec {
   /** VTG PI controller gains (per bar error) */
   vtgKp: number;
   vtgKi: number;
+  /**
+   * petrol turbos: fixed turbine (areaClosed) + wastegate bypass (areaOpen − areaClosed when fully open).
+   * The VTG controller then drives the wastegate (vtg = wastegate opening 0…1).
+   */
+  wastegate?: boolean;
   /** optional D gain (vane travel per bar/s of boost rise), 0/missing = PI only */
   vtgKd?: number;
   /** nominal total engine air flow (kg/s) the intercooler / exhaust losses are scaled to (default 0.13) */
