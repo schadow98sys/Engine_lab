@@ -130,6 +130,14 @@ export class EngineSynth {
   private readonly mufflerBody: Biquad;
   private readonly mufflerScoop: Biquad;
   private readonly radiationHp: Biquad;
+  // body: low shelf for weight, high shelf so the exhaust isn't buzzy, structure-borne thump
+  private readonly bodyShelf: Biquad;
+  private readonly airShelf: Biquad;
+  private readonly thumpLp: Biquad;
+  private readonly thumpLp2: Biquad;
+  // fixed per-cylinder differences (real engines are never perfectly even → half orders, "lumpy")
+  private readonly cylGain = new Float64Array(MAX_CYL);
+  private readonly cylDeg = new Float64Array(MAX_CYL);
 
   // diesel knock (modal block resonances)
   private readonly nailRes: Resonator[] = [];
@@ -155,6 +163,9 @@ export class EngineSynth {
   // intake + turbo
   private readonly intakeBp: Biquad;
   private readonly intakeLp: Biquad;
+  // induction roar: each intake stroke pulls a pressure wave through the airbox (low, periodic)
+  private readonly intakeRes: Resonator[] = [];
+  private intakeExc = 0;
   private readonly whooshBp1: Biquad;
   private readonly whooshBp2: Biquad;
   private whistlePhase = 0;
@@ -207,6 +218,7 @@ export class EngineSynth {
 
   // petrol (phase 4b): blow-off valve, knock ping, exhaust pops, DI injector ticks
   private readonly bovAmt: Smoother;
+  private readonly bovSlow: Smoother;
   private readonly bovBp: Biquad;
   private readonly bovHp: Biquad;
   private readonly pingRes: Resonator[] = [];
@@ -264,22 +276,32 @@ export class EngineSynth {
     this.mufflerBody = new Biquad(sr);
     this.mufflerScoop = new Biquad(sr).peaking(1100, 1.2, -4);
     this.radiationHp = new Biquad(sr).highpass(28, 0.7);
+    this.bodyShelf = new Biquad(sr).lowshelf(180, 5);
+    this.airShelf = new Biquad(sr).highshelf(1800, -7);
+    this.thumpLp = new Biquad(sr).lowpass(260, 0.8);
+    this.thumpLp2 = new Biquad(sr).lowpass(420, 0.6);
+    const rnd = new Noise(4242);
+    for (let i = 0; i < MAX_CYL; i++) {
+      this.cylGain[i] = 1 + 0.08 * rnd.next();
+      this.cylDeg[i] = 1.5 * rnd.next();
+    }
 
-    const nailModes: [number, number][] = [[1150, 0.006], [1900, 0.005], [2850, 0.004], [4100, 0.003], [6200, 0.002]];
+    const nailModes: [number, number][] = [[950, 0.007], [1550, 0.006], [2300, 0.004], [3300, 0.0025], [4600, 0.0012]];
     for (const [f, d] of nailModes) this.nailRes.push(new Resonator(sr).set(f, d));
-    this.nailBurstHp = new Biquad(sr).highpass(2200, 0.8);
+    this.nailBurstHp = new Biquad(sr).bandpass(1800, 0.9);
 
-    this.tickRes.push(new Resonator(sr).set(6800, 0.0012), new Resonator(sr).set(3100, 0.0025));
-    this.tickBp = new Biquad(sr).bandpass(5000, 1.5);
+    this.tickRes.push(new Resonator(sr).set(5200, 0.001), new Resonator(sr).set(2700, 0.0022));
+    this.tickBp = new Biquad(sr).bandpass(3800, 1.5);
 
-    this.valveRes.push(new Resonator(sr).set(2200, 0.003), new Resonator(sr).set(4800, 0.0015));
+    this.valveRes.push(new Resonator(sr).set(1700, 0.0025), new Resonator(sr).set(3900, 0.0012));
     this.beltBp = new Biquad(sr).bandpass(1800, 4);
     this.chainBp = new Biquad(sr).bandpass(1200, 2.5);
 
     this.intakeBp = new Biquad(sr).bandpass(300, 1.2);
-    this.intakeLp = new Biquad(sr).lowpass(1500, 0.7);
-    this.whooshBp1 = new Biquad(sr).bandpass(1600, 0.8);
-    this.whooshBp2 = new Biquad(sr).bandpass(3500, 1.2);
+    this.intakeLp = new Biquad(sr).lowpass(900, 0.7);
+    this.intakeRes.push(new Resonator(sr).set(155, 0.012), new Resonator(sr).set(390, 0.006));
+    this.whooshBp1 = new Biquad(sr).bandpass(1100, 0.9);
+    this.whooshBp2 = new Biquad(sr).bandpass(2600, 1.4);
     this.whistleJitter = new OnePoleLP(sr).set(3);
     this.turbo2Rpm = s(0.05);
     this.turbo2Freq = s(0.04);
@@ -311,6 +333,7 @@ export class EngineSynth {
     this.crunchBp2 = new Biquad(sr).bandpass(1300, 3);
 
     this.bovAmt = s(0.012);
+    this.bovSlow = s(0.35);
     this.bovBp = new Biquad(sr).bandpass(3200, 0.7);
     this.bovHp = new Biquad(sr).highpass(900, 0.7);
     // knock: first circumferential gas modes of an ~81 mm bore (≈ 6.5 / 10.8 kHz) ringing in the block
@@ -476,9 +499,9 @@ export class EngineSynth {
       const spinning = rpm > 20 && rpmTarget > 5;
 
       // --- per cylinder events ---
-      const tauD = Math.max(0.0004, 20 / Math.max(60, rpm * 6)) * sr;
+      const tauD = Math.max(0.0006, 30 / Math.max(60, rpm * 6)) * sr;
       for (let c = 0; c < nc; c++) {
-        let phi = th - cfg.firingOffsets[c];
+        let phi = th - cfg.firingOffsets[c] - this.cylDeg[c];
         if (phi < 0) phi += 720;
         const prev = this.prevPhi[c];
         this.prevPhi[c] = phi;
@@ -486,11 +509,13 @@ export class EngineSynth {
         if (crossed(prev, phi, evo)) {
           const pEvo = fr[AF.PEVO + c];
           const drive = Math.max(0.05, pEvo - 0.8 * pem);
-          const amp = Math.pow(drive, 0.8) * (running ? 1 : 0.6) * (0.97 + 0.06 * this.noise2.next());
+          // cycle-to-cycle variation: larger when light/idle (unstable burn), small under load
+          const cv = 0.05 + 0.09 * (1 - Math.min(1, load * 1.5));
+          const amp = Math.pow(drive, 0.8) * (running ? 1 : 0.6) * this.cylGain[c] * (1 + cv * this.noise2.next());
           this.pulseA[c] = amp;
           this.pulseEr[c] = 1;
           this.pulseEd[c] = 1;
-          this.pulseKr[c] = Math.exp(-1 / (0.00012 * sr));
+          this.pulseKr[c] = Math.exp(-1 / (0.00032 * sr));
           this.pulseKd[c] = Math.exp(-1 / tauD);
           // late combustion still burning when the valve opens: the gas ignites in the manifold → pop
           if (petrol && afterburn > 0.03 && this.noise2.next() * 0.5 + 0.5 < Math.min(0.9, afterburn * 4)) {
@@ -508,12 +533,14 @@ export class EngineSynth {
           this.nailBurstAmp = a * 0.5;
         }
         if (this.hardness > 1.2 && crossed(prev, phi, tickDeg)) {
-          const a = (0.5 + 0.5 * Math.min(1, fr[AF.MG] / 40)) * (0.6 + 0.4 * Math.min(1, rpm / 3000));
+          // without fuel (overrun) the plunger moves but builds no pressure: barely audible
+          const a = (0.12 + 0.88 * Math.min(1, fr[AF.MG] / 30)) * (0.6 + 0.4 * Math.min(1, rpm / 3000));
           this.tickExc += a;
           this.tickBurst = 0.0004 * sr;
           this.tickAmp = a;
         }
         if (crossed(prev, phi, ivc) || crossed(prev, phi, evc)) this.valveExc += 0.3 + Math.min(1, rpm / 5000);
+        if (crossed(prev, phi, 450)) this.intakeExc += 1;
         // worn big-end bearing: the rod slaps at each TDC (load reversal), loudest off-load
         if (knockA > 0.001 && c === knockCyl && (crossed(prev, phi, 2) || crossed(prev, phi, 362))) {
           this.knockExc += knockA * (0.55 + 0.45 * (1 - load)) * (0.6 + 0.4 * Math.min(1, rpm / 2500)) * (0.9 + 0.2 * Math.abs(this.noise2.next()));
@@ -565,7 +592,12 @@ export class EngineSynth {
       exh = this.mufflerLp2.process(exh);
       exh = this.mufflerBody.process(exh);
       exh = this.mufflerScoop.process(exh);
-      exh = this.radiationHp.process(exh) * 1.0;
+      exh = this.radiationHp.process(exh);
+      exh = this.airShelf.process(this.bodyShelf.process(exh));
+      // structure-borne thump of each combustion (block + mounts + dyno frame): the "weight" you feel
+      let pulseSum = 0;
+      for (let c = 0; c < nc; c++) pulseSum += this.runIn[c];
+      exh += this.thumpLp2.process(this.thumpLp.process(pulseSum)) * (0.3 + 0.4 * load) * 0.25;
 
       // --- diesel knock ---
       let nailIn = this.nailExc;
@@ -576,7 +608,7 @@ export class EngineSynth {
         this.nailBurst--;
         nailIn = this.noise.next() * this.nailBurstAmp;
       } else nailIn = 0;
-      nail = (nail * 0.35 + this.nailBurstHp.process(nailIn) * 0.6) * 0.45;
+      nail = (nail * 0.3 + this.nailBurstHp.process(nailIn) * 0.35) * 0.3;
 
       // --- unit injector tick ---
       let tick = this.tickRes[0].process(this.tickExc) * 0.6 + this.tickRes[1].process(this.tickExc) * 0.4;
@@ -585,24 +617,29 @@ export class EngineSynth {
         this.tickBurst--;
         tick += this.tickBp.process(this.noise.next() * this.tickAmp) * 0.8;
       } else tick += this.tickBp.process(0) * 0.8;
-      tick *= 0.5;
+      tick *= 0.3;
 
       // --- valve train + belt ---
-      let mech = (this.valveRes[0].process(this.valveExc) + this.valveRes[1].process(this.valveExc) * 0.6) * 0.05;
+      let mech = (this.valveRes[0].process(this.valveExc) + this.valveRes[1].process(this.valveExc) * 0.5) * 0.018;
       this.valveExc = 0;
       if (chain) {
         // timing chain: whir at the crank-sprocket tooth frequency (19 teeth) + rattle band
         this.chainPhase += Math.min(6000, (rpm / 60) * 19) / sr;
         if (this.chainPhase >= 1) this.chainPhase -= 1;
         const cs = Math.min(1.2, rpm / 4000);
-        mech += (Math.sin(2 * Math.PI * this.chainPhase) * 0.012 + this.chainBp.process(this.noise.next()) * 0.06) * cs;
-      } else mech += this.beltBp.process(this.noise.next()) * 0.05 * Math.min(1.2, rpm / 4000);
+        mech += (Math.sin(2 * Math.PI * this.chainPhase) * 0.008 + this.chainBp.process(this.noise.next()) * 0.015) * cs;
+      } else mech += this.beltBp.process(this.noise.next()) * 0.01 * Math.min(1.2, rpm / 4000);
 
       // --- intake + turbo ---
       const firePhase = ((th * nc) / 720) % 1;
       const am = 0.55 + 0.45 * Math.cos(2 * Math.PI * firePhase);
       const airN = air / cfg.flowRef;
-      const intake = this.intakeLp.process(this.intakeBp.process(this.noise.next())) * am * Math.pow(Math.max(0, airN), 0.7) * 0.4; // Florian 14.12.: was 0.9, too loud
+      // induction roar: periodic and low (airbox/runner resonance), a little air noise only at high flow
+      const iExc = this.intakeExc;
+      this.intakeExc = 0;
+      const airA = Math.pow(Math.max(0, airN), 0.7);
+      const roar = (this.intakeRes[0].process(iExc) + 0.45 * this.intakeRes[1].process(iExc)) * airA * (0.4 + 0.6 * load) * 0.11;
+      const intake = roar + this.intakeLp.process(this.intakeBp.process(this.noise.next())) * am * airA * airA * load * 0.08;
 
       const nRel = trpm / cfg.turboRefRpm;
       const jitter = this.whistleJitter.process(this.noise2.next()) * 0.004;
@@ -639,8 +676,9 @@ export class EngineSynth {
         charge2 += (Math.sin(2 * Math.PI * this.ePhase) * fadeE * 0.035 + Math.sin(2 * Math.PI * this.eMotorPhase) * 0.02 * Math.min(1, eP * 1.5)) * nE * nE;
       }
       const wn = this.noise.next();
-      const whoosh = (this.whooshBp1.process(wn) + 0.6 * this.whooshBp2.process(wn)) *
-        (0.35 * Math.max(0, airN) * (0.3 + boost) + 0.25 * boost * Math.max(0, 1 - load)) * 0.6; // air rush part of the intake sound, was 0.8
+      // compressor air rush: only while the compressor really pushes air (no hiss when coasting)
+      const whoosh = (this.whooshBp1.process(wn) + 0.5 * this.whooshBp2.process(wn)) *
+        Math.max(0, airN) * Math.min(1.2, boost) * (0.15 + 0.85 * load) * 0.12;
 
       // --- damage ---
       let dmg = 0;
@@ -721,7 +759,11 @@ export class EngineSynth {
       let pet = 0;
       if (petrol) {
         const bov = this.bovAmt.next();
-        const bn = Math.min(1.5, bov / cfg.flowRef);
+        this.bovSlow.target = bov;
+        const bovSlow = this.bovSlow.next();
+        // the audible pssh is the charge pressure dumping right after lift-off; the slow
+        // recirculation afterwards is nearly silent (no endless "leaking tyre" hiss)
+        const bn = Math.min(1.5, (Math.max(0, bov - bovSlow) * 1.6 + 0.03 * bov) / cfg.flowRef);
         if (bn > 1e-4) pet += this.bovHp.process(this.bovBp.process(this.noise2.next())) * bn * 0.55;
         else this.bovHp.process(this.bovBp.process(0));
         const pIn = this.pingExc;

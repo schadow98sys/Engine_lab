@@ -108,6 +108,16 @@ Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, si
 - Klang: Benziner weicher und höher als Diesel, Begrenzer, Pssh vom Schubumluftventil, Klopfen als helles Klingeln, TFSI tickert leise von den Injektoren, Knallen nur mit Schub-Map. Hörproben: `sound-<motor>.wav` im Projektordner `engine-lab/phase4b/`.
 - 3D: Zündspulen statt Glühkerzen, Drosselklappe + Schubumluftventil statt AGR, Hochdruckpumpe + Rail beim TFSI, 3 Einlassventile beim 20V.
 
+### Sound-Überarbeitung (14.12.)
+
+Florian: „klingt wie ein Spielzeugmotor, beim Ausrollen zischt es wie ein Reifen, der Luft verliert“. Geändert:
+- Auspuff voller: breitere Druckpulse, Bass-Shelf, Höhen abgesenkt, Körperschall-„Wumms“ jeder Verbrennung, jede Zylinder leicht unterschiedlich + Schwankung von Takt zu Takt (vor allem im Leerlauf) → weniger synthetisch.
+- Ansauggeräusch jetzt tief und periodisch (Luftfilterkasten-Resonanz pro Ansaugtakt) statt Rauschen.
+- Turbo-Luftrauschen nur noch, wenn der Lader wirklich Luft unter Last schiebt; beim Ausrollen kein Dauerzischen mehr.
+- Schubumluftventil: kurzes Pssh beim Gaswegnehmen, danach Ruhe (vorher zischte es den ganzen Schub lang).
+- Nageln, PD-Ticken (ohne Sprit fast still), Zahnriemen-/Ventilgeräusche deutlich leiser und tiefer.
+- Hörproben: `sound-<motor>.wav` im Projektordner `engine-lab/sound-v2/`.
+
 Desktop-Tasten: `k` Zündung, `s` Start/Stop, `↑/↓` Gas ±10 %, Leertaste Vollgas/Leerlauf. Rolle: `e` hoch, `q` runter, `n` Neutral, `c` halten = Kupplung treten.
 
 iPhone: In Safari öffnen → Teilen → „Zum Home-Bildschirm“ → von dort starten = Vollbild im Querformat.
