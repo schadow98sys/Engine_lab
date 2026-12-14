@@ -34,8 +34,8 @@ function fullLoad(sim: EngineSim, rpm: number, s = 4) {
 }
 
 describe('Phase 4b.1: petrol engines plausibility', () => {
-  it('has the two petrol presets with all petrol tables', () => {
-    expect(PETROL.map((d) => d.id)).toEqual(['vw-18t-20v-180', 'vw-20-tfsi-200']);
+  it('has the petrol presets with all petrol tables', () => {
+    expect(PETROL.map((d) => d.id)).toEqual(['vw-18t-20v-180', 'vw-20-tfsi-200', 'audi-25-tfsi-r5-340', 'bmw-30-n55-r6-306', 'vw-10-tsi-r3-115']);
     for (const d of PETROL) {
       for (const t of PETROL_TABLES) expect(d.ecu.tables[t.id], `${d.id} ${t.id}`).toBeDefined();
       expect(d.warnings.lights).not.toContain('GLOW');

@@ -24,12 +24,12 @@ test('garage: alle Motoren als Slots, V8 laden, starten, Allrad-Rolle; Slot kopi
   await page.goto('/');
   await boot(page);
   await page.click('.nav-item[data-screen=garage]');
-  await expect(page.locator('.g-card')).toHaveCount(7);
+  await expect(page.locator('.g-card')).toHaveCount(10);
   await page.screenshot({ path: `${SHOTS}/01-garage.png` });
 
   // copy the 2.0 TDI, rename the copy, delete it again (two clicks)
   await page.click('.g-card[data-slot="vw-20-tdi-cr-150"] button:has-text("Kopieren")');
-  await expect(page.locator('.g-card')).toHaveCount(8);
+  await expect(page.locator('.g-card')).toHaveCount(11);
   const copy = page.locator('.g-card').last();
   await copy.locator('button:has-text("Umbenennen")').click();
   await copy.locator('.g-name-in').fill('Golf Stage 1');
@@ -37,7 +37,7 @@ test('garage: alle Motoren als Slots, V8 laden, starten, Allrad-Rolle; Slot kopi
   await expect(page.locator('.g-card').last()).toContainText('Golf Stage 1');
   await page.locator('.g-card').last().locator('button.danger').click();
   await page.locator('.g-card').last().locator('button.danger').click();
-  await expect(page.locator('.g-card')).toHaveCount(7);
+  await expect(page.locator('.g-card')).toHaveCount(10);
 
   // load the 4.0 TDI V8 (page reloads with the new engine)
   await Promise.all([page.waitForEvent('load'), page.click('.g-card[data-slot="audi-40-tdi-v8-435"] button:has-text("Laden")')]);

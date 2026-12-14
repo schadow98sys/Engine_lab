@@ -36,6 +36,8 @@ export class WarningLights {
   private readonly w: EngineDefinition['warnings'];
   private readonly turboMax: number;
   private overboostT = 0;
+  /** time since the rev limiter / overrun cut last cut fuel: the wideband still averages air for a moment */
+  private sinceCut = 99;
 
   constructor(def: EngineDefinition) {
     this.w = def.warnings;
@@ -132,7 +134,7 @@ export class WarningLights {
         return 0;
       }
       case 'LEAN': {
-        if (!running || s.lambda > 50 || s.limiter === 'overrun' || s.limiter === 'rev') return 0;
+        if (!running || s.lambda > 50 || this.sinceCut < 0.6) return 0;
         const boosted = s.mapBarAbs > 1.1;
         if (boosted && s.lambda > 1.0) return set(2, 'Mager unter Ladedruck', s.lambda, 1.0, 'λ');
         if (boosted && s.lambda > s.lambdaTarget + 0.06) return set(1, 'Magerer als Soll unter Last', s.lambda, s.lambdaTarget + 0.06, 'λ');
@@ -155,6 +157,7 @@ export class WarningLights {
   update(dt: number, s: SimSnapshot, smokeK: number): void {
     const over = s.runState === 'run' && s.boostBar > s.boostTargetBar + this.w.overboostBar[0] && s.boostBar > 0.3;
     this.overboostT = over ? this.overboostT + dt : 0;
+    this.sinceCut = s.limiter === 'rev' || s.limiter === 'overrun' ? 0 : this.sinceCut + dt;
     const minOn = this.w.minOnS;
     for (let i = 0; i < this.ids.length; i++) {
       let c = this.condition(i, this.ids[i], s, smokeK);

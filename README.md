@@ -100,12 +100,16 @@ Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, si
 |---|---|---|---|---|
 | 1.8 T 20V R4 (AUQ) | Saugrohreinspritzung, 5 Ventile/Zyl. | K03s-artig, Wastegate + Schubumluftventil | 180 PS / 235 Nm (Sim: 181 / 237) | 6-Gang 02M, Golf IV GTI, Front |
 | 2.0 TFSI R4 (EA113) | Direkteinspritzung, 110 bar | K03-artig, Wastegate + Schubumluftventil | 200 PS / 280 Nm (Sim: 205 / 271) | 6-Gang 02Q, Golf V GTI, Front |
+| 2.5 TFSI R5 (CEPA) · 4b.2 | Direkteinspritzung, 120 bar | großer Lader, Wastegate | 340 PS / 450 Nm (Sim: 347 / 451) | 6-Gang 02Q, TT RS 8J, quattro (Motor quer, Haldex) |
+| 3.0 R6 N55 · 4b.2 | Direkteinspritzung, 200 bar | Twin-Scroll, Wastegate | 306 PS / 400 Nm (Sim: 303 / 405) | 6-Gang, 335i F30, **Heck** |
+| 1.0 TSI R3 (EA211) · 4b.2 | Direkteinspritzung, 250 bar | kleiner Lader, Wastegate | 115 PS / 200 Nm (Sim: 116 / 198) | 6-Gang, Polo VI, Front |
 
 - Ottomotor-Physik: **Drosselklappe** + Saugrohr (Unterdruck im Leerlauf, Kachel MAP), **Zündung** mit Brenndauer (früh = mehr Druck, spät = heißes Abgas), **Klopfmodell** (Selbstzündung im Endgas, hängt an Zündung, Ladedruck, Ansaugtemperatur und Oktanzahl), **Wastegate**-Regler, **Schubumluftventil** (Pssh beim Gaswegnehmen), Schubabschaltung.
 - **Klopfregelung**: Klopfsensor (Kachel/Log „Knock“) nimmt Zündung zurück; heftiges Klopfen setzt Kolben/Ringen zu (Schadensmodell). Leuchten **KNOCK**, **LEAN** (zu mager unter Last), **FUEL** (Einspritzung am Limit).
 - **Oktanzahl** in Settings → Prüfstand: ROZ 91/95/98/102 (Standard 98). Mit 91 klopft die Serien-Zündung früher, die Klopfregelung nimmt mehr zurück.
 - Tune-Tabellen für Benziner: Fuel VE, Lambda-Soll, Warmlauf, Startmenge, Beschleunigungsanreicherung, **Zündung**, IAT-Zündkorrektur, Klopfschwelle, Schließzeit, **Schub-Zündung** (früh = kein Knallen, sehr spät + Schubabschaltung aus = Nachverbrennung / Knallen), Ladedruck-Soll, **Wastegate-Duty**, Ladedruck-Begrenzung, Fahrpedal → Drosselklappe, Leerlauf, Drehzahlbegrenzer, Schubabschaltung. Quick tune kann **VE → Lambda** und **Zündung auf MBT** (bis kurz vor Klopfen) in der Zelle messen.
 - Klang: Benziner weicher und höher als Diesel, Begrenzer, Pssh vom Schubumluftventil, Klopfen als helles Klingeln, TFSI tickert leise von den Injektoren, Knallen nur mit Schub-Map. Hörproben: `sound-<motor>.wav` im Projektordner `engine-lab/phase4b/`.
+- **Phase 4b.2:** Zündfolgen R5 1-2-4-5-3 (2,5. Ordnung, das typische Fünfzylinder-Wobbeln), R6 1-5-3-6-2-4 (3. Ordnung, seidig), R3 1-2-3 (1,5. Ordnung, knurrig). Neue **Heckantriebs-Rolle** (Motor längs, Kardanwelle, nur die Hinterachse auf Rollen, vorn Radblöcke) und **quattro mit querem Motor** (Winkeltrieb am Getriebe, Kardanwelle nach hinten, alle vier Räder auf Rollen).
 - 3D: Zündspulen statt Glühkerzen, Drosselklappe + Schubumluftventil statt AGR, Hochdruckpumpe + Rail beim TFSI, 3 Einlassventile beim 20V.
 
 ### Sound-Überarbeitung (14.12.)
@@ -159,7 +163,7 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [x] Phase 3b: Getriebe (5-Gang, Kupplung) + Rollenprüfstand (Radleistung, Pull im Gang).
 - [x] Phase 4a.1: Diesel-Familie (2.0 TDI R4, 2.5 TDI V6, 3.0 TDI V6, 4.0 TDI V8), Garage, Motorzustand (Verschleiß/Stunden/km/Öl).
 - [x] Phase 4b.1: Ottomotor-Physik, Benzin-ECU, 1.8 T 20V + 2.0 TFSI.
-- [ ] Phase 4b.2: 2.5 R5 Turbo, 3.0 R6 Turbo (Heck-Rolle), 1.0 R3 Turbo.
+- [x] Phase 4b.2: 2.5 R5 Turbo, 3.0 R6 Turbo (Heck-Rolle), 1.0 R3 Turbo.
 - [ ] Builder (Diesel + Benziner) nach Phase 4b.
 - [ ] Phase 4c: Exoten (Boxer-4, Boxer-6, V8 Crossplane/Flatplane/Twin-Turbo, V10, V12, Wankel, Motorrad-R4, Einzylinder, V2).
 - [ ] Phase 5: Service (Wartung + Diagnose).
@@ -217,3 +221,10 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] Benziner-Klang nur per Messung geprüft (Ordnungen, keine Klicks), **nicht nach Gehör** mit echten Aufnahmen abgestimmt.
 - [ ] 3D-Benzinerteile vereinfacht (Ansaugbrücke/Ladeluftstrecke nur angedeutet, keine Ölwanne-Unterschiede).
 - [ ] Kein E85/Flex-Fuel (später), Lambda-Sonde nur Breitband (keine Sprungsonde, wie besprochen).
+
+### Offene Punkte aus Phase 4b.2
+- [ ] **Getriebestufen geschätzt:** TT RS (02Q, Achsen 3,65/3,25 aus Audi-Daten, Gangstufen wie die starken 02Q-TFSI) und Polo 1.0 TSI (MQ200-6F typisch) sind nicht offiziell bestätigt; 335i GS6-45BZ aus Teile-/Forenangaben, Hinterachse 3,23.
+- [ ] **N55 Valvetronic** vereinfacht: Laststeuerung über eine normale Drosselklappe (Saugrohr-Unterdruck im Leerlauf, echt kaum Unterdruck).
+- [ ] R3 ohne Ausgleichswelle: die Massenkraft-Vibration (1. Ordnung) ist nur im Klang, nicht im 3D-Motorlager zu sehen.
+- [ ] 3D: R3/R5/R6 kommen aus dem Reihenmotor-Generator (gleiche Bauteile wie R4, nur länger/kürzer); BMW-typische Details (Ansaugbrücke seitlich, Twin-Scroll-Krümmer) nur angedeutet. Hinterachse der quer eingebauten quattro-Rolle liegt weit hinten außerhalb des Schattenbereichs.
+- [ ] Klang der neuen Motoren nur per Ordnungsanalyse geprüft, nicht nach Gehör mit echten Aufnahmen.

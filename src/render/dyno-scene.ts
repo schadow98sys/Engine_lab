@@ -46,6 +46,13 @@ const VIEWS_AWD: typeof VIEWS = [
   { pos: [0.9, 3.2, 1.6], target: [-1.2, -0.1, 0] },
 ];
 
+/** transverse quattro (Haldex): the car extends backwards along −Z */
+const VIEWS_AWD_T: typeof VIEWS = [
+  { pos: [2.5, 1.5, 1.4], target: [-0.25, -0.05, -1.4] },
+  { pos: [3.6, 0.55, -1.3], target: [-0.25, -0.05, -1.3] },
+  { pos: [1.4, 3.4, 0.3], target: [-0.25, -0.1, -1.3] },
+];
+
 const FLOOR_Y = -0.42;
 
 function contactShadowTexture(): THREE.CanvasTexture {
@@ -88,6 +95,7 @@ export class DynoScene {
   private viewTween = 0;
   private viewIndex = 0;
   private readonly awd: boolean;
+  private readonly awdTransverse: boolean;
   private readonly tweenFrom = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private readonly tweenTo = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private shadowsDirty = true;
@@ -160,7 +168,11 @@ export class DynoScene {
     mergeStatic(this.scene, (o) => o === this.absorber || o === this.rollerRig?.object);
     this.engine = new RiggedEngineVisual(buildProceduralEngine(def), def);
     this.scene.add(this.engine.object);
-    this.awd = def.drivetrain?.drive === 'awd';
+    const dts = def.drivetrain;
+    const longi = dts ? (dts.mount ? dts.mount === 'longitudinal' : dts.drive === 'awd' || dts.drive === 'rwd') : false;
+    // long car on the rollers: pull the camera back (along X for longitudinal, along Z for transverse AWD)
+    this.awdTransverse = !!dts && dts.drive === 'awd' && !longi;
+    this.awd = longi || this.awdTransverse;
     this.rollerRig = def.drivetrain ? new RollerRig(def.drivetrain, FLOOR_Y, this.engine.flywheelX) : null;
     if (this.rollerRig) {
       this.rollerRig.object.visible = false;
@@ -359,7 +371,7 @@ export class DynoScene {
 
   setView(i: number, immediate = false): void {
     this.viewIndex = i;
-    const set = this.lastRoller && this.awd ? VIEWS_AWD : VIEWS;
+    const set = this.lastRoller && this.awd ? (this.awdTransverse ? VIEWS_AWD_T : VIEWS_AWD) : VIEWS;
     const v = set[i % set.length];
     this.tweenTo.pos.set(...v.pos);
     this.tweenTo.target.set(...v.target);
