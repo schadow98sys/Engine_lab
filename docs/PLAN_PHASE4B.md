@@ -1,6 +1,6 @@
 # Plan Phase 4b: Benziner-Basis
 
-Status: **Entwurf, wartet auf Florians OK** (kein Code vor dem OK).
+Status: **OK von Florian 2026-12-14** (Antworten §10). Umsetzung zuerst 4b.1.
 
 Ziel: Die ersten fünf Turbo-Benziner kommen dazu: 1.8T 20V, 2.0 R4 Turbo DI, 2.5 R5 Turbo, 3.0 R6 Turbo und 1.0 R3 Turbo. Dafür braucht die Simulation einen kompletten Ottomotor: Drosselklappe, Zündkerze, Klopfen, Wastegate und Schubumluftventil. Die ECU bekommt die Benzin-Kennfelder aus der SPEC. Wie bei den Dieseln klingt jeder Motor hörbar anders und hat sein eigenes Getriebe und Auto.
 
@@ -162,3 +162,17 @@ Werkzeuge:
 6. **3.0 R6 auf der Rolle:** Heckantrieb mit eigener Heckantriebs-Rolle (Motor längs, Kardanwelle, nur Hinterachse auf der Rolle), okay?
 7. **Schub-Knallen:** In Serie nur dezentes Blubbern, und richtig knallen erst, wenn du die Zündung im Schub bewusst spät stellst (Tune). Einverstanden?
 8. **Schaltgetriebe überall:** Alle fünf mit 6-Gang-Schaltgetriebe (TT RS 8J und 335i gab es so, Polo VI 1.0 115 PS auch)? DSG/Automatik bleibt „später“.
+
+---
+
+## 10. Antworten Florian (2026-12-14)
+
+Alle 8 Fragen mit **Ja** beantwortet:
+1. Builder kommt nach 4b (Diesel + Benziner zusammen).
+2. Geteilt: **4b.1** = Ottomotor-Physik + Benzin-ECU/Tabellen + 1.8T + 2.0 TFSI, **4b.2** = 2.5 R5, 3.0 R6, 1.0 R3 + Heckantriebs-Rolle.
+3. 1.8T = AUQ 180 PS, 2.0 = EA113 Golf V GTI 200 PS, 3.0 R6 = N55 306 PS (ein Twin-Scroll-Lader).
+4. ROZ in den Settings wählbar (91/95/98/102), Standard 98; E85/Methanol später.
+5. Nur Lambda, kein AFR.
+6. 3.0 R6 auf eigener Heckantriebs-Rolle.
+7. Serie dezentes Blubbern im Schub, Knallen nur mit später Schubzündung aus der Map.
+8. Alle fünf mit 6-Gang-Schaltgetriebe, DSG/Automatik später.
