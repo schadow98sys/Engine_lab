@@ -61,6 +61,33 @@ export class AudioEngine {
     this.onStateChange?.();
   }
 
+  /**
+   * iOS keeps a context 'suspended' (or 'interrupted' after a call/other app) when it was
+   * created outside a real gesture, e.g. right after a reload. Every later tap retries.
+   */
+  resumeIfNeeded(): void {
+    const c = this.ctx;
+    if (!c || c.state === 'running' || c.state === 'closed') return;
+    c.resume().then(
+      () => {
+        if (this.state !== 'error') this.state = 'running';
+        this.onStateChange?.();
+      },
+      () => undefined,
+    );
+  }
+
+  /** release the audio hardware before a reload (iOS otherwise may keep the old session busy) */
+  async close(): Promise<void> {
+    const c = this.ctx;
+    if (!c || c.state === 'closed') return;
+    try {
+      await c.close();
+    } catch {
+      /* already gone */
+    }
+  }
+
   private post(m: WorkletMessage): void {
     this.node?.port.postMessage(m);
   }

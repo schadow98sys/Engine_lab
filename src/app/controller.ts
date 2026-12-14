@@ -192,6 +192,7 @@ export class AppController {
     window.addEventListener('pagehide', () => this.saveEngineState());
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') this.saveEngineState();
+      else this.audio.resumeIfNeeded();
     });
   }
 
@@ -288,7 +289,10 @@ export class AppController {
 
   /** start audio on the first user gesture (iOS requirement) */
   ensureAudio(): void {
-    if (this.audioRequested) return;
+    if (this.audioRequested) {
+      this.audio.resumeIfNeeded();
+      return;
+    }
     this.audioRequested = true;
     void this.audio.unlock((port) => this.send({ type: 'audioPort', port }, [port]));
   }
