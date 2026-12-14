@@ -135,9 +135,12 @@ export function strength(spec: BuildSpec): {
   const area = (Math.PI / 4) * (spec.boreMm / 1000) ** 2;
   const diesel = spec.fuel === 'diesel';
   // production conrods: petrol ~70 kN, diesel ~105 kN of gas force before fatigue
-  const rodKn = (diesel ? 105 : 70) * ROD_FACTOR[spec.internals.rods];
+  // diesel design era (proxy: the injection system): piezo common-rail blocks are built for
+  // ~10 % more peak pressure (steel pistons/heavier gaskets) than PD/VP44-era blocks
+  const era = !diesel ? 1 : spec.injection.system === 'common-rail-piezo' ? 1.1 : spec.injection.system === 'common-rail-solenoid' ? 1.03 : 1;
+  const rodKn = (diesel ? 105 : 70) * ROD_FACTOR[spec.internals.rods] * era;
   const rodFatigueBar = Math.round((rodKn * 1000) / area / 1e5);
-  const gasketRef = diesel ? 205 * (81 / spec.boreMm) : 140 * (82.5 / spec.boreMm);
+  const gasketRef = diesel ? 205 * (81 / spec.boreMm) * era : 140 * (82.5 / spec.boreMm);
   const gasketBar = Math.round(gasketRef * (spec.internals.gasket === 'mls' ? 1.2 : 1));
   const gasketBoostAbs = Math.round(((diesel ? 2.9 : 2.7) + (spec.internals.gasket === 'mls' ? 0.6 : 0)) * 10) / 10;
   // inertia force F = m · r · ω² · (1 + λ): production rods ~20 kN in tension

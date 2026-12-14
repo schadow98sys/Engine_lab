@@ -126,7 +126,7 @@ export function runTestBench(spec: BuildSpec, onProgress?: (p: CalProgress) => v
   const na = spec.charge.type === 'na';
   const notes = new Set<string>();
   const def0 = buildEngine(spec, 'pruflauf', cal);
-  const egtLimit = def0.warnings.egtC[0] - (diesel ? 40 : 30);
+  const egtLimit = def0.warnings.egtC[0] - (diesel ? 20 : 30);
   const pLimit = def0.warnings.pMaxBar[0];
   const rateLimit = def0.warnings.pRiseBarPerDeg[0];
   const gearboxNm = gearboxRatingNm(spec);
@@ -172,17 +172,23 @@ export function runTestBench(spec: BuildSpec, onProgress?: (p: CalProgress) => v
         // the governor), times the factors the limits have taken away so far
         const tl = cal.torqueLimit!;
         const lamMin = 1.32 + 0.12 * (rpm[i] / spec.revLimit) ** 2;
-        if (p.egt > egtLimit) {
+        // each factor also gives back once the limit is far enough away again (air or boost
+        // may have changed since it was taken – otherwise one early pass would stick)
+        const stI = cal.soiTrim!;
+        if (p.egt > egtLimit && stI[i] < 4 && p.pmax < pLimit - 12 && p.rate < rateLimit - 1) {
+          // like a calibrator: earlier injection burns earlier → cooler exhaust, as long as the
+          // peak pressure has room – before any fuel is taken away
+          stI[i] = r1(stI[i] + 1);
+          notes.add('Spritzbeginn früher gelegt: kühleres Abgas, der Spitzendruck hat noch Luft.');
+          changed = true;
+        } else if (p.egt > egtLimit) {
           kEgt[i] *= 1 - Math.min(0.15, (p.egt - egtLimit) / 400);
-          notes.add('Menge zurückgenommen: Abgastemperatur zu hoch.');
-        }
+        } else if (kEgt[i] < 1 && p.egt < egtLimit - 50) kEgt[i] = Math.min(1, kEgt[i] * (1 + Math.min(0.08, (egtLimit - 50 - p.egt) / 600)));
         if (p.smoke > 1.2) {
           kSmoke[i] *= 0.93;
-          notes.add('Menge zurückgenommen: Der Motor rußt (zu wenig Luft für den Diesel).');
-        }
-        if (p.nm > gearboxNm * 1.01) {
-          kGear[i] *= (gearboxNm / p.nm) * 0.995;
-          notes.add(`Drehmoment auf das Nennmoment des Getriebes begrenzt (${gearboxNm} Nm), wie im Serien-Steuergerät.`);
+        } else if (kSmoke[i] < 1 && p.smoke < 0.8) kSmoke[i] = Math.min(1, kSmoke[i] * 1.03);
+        if (p.nm > gearboxNm * 1.01 || kGear[i] < 1) {
+          kGear[i] = Math.min(1, kGear[i] * (gearboxNm / Math.max(1, p.nm)) * 0.995);
         }
         if (p.pmax > pLimit || p.rate > rateLimit) {
           const st = cal.soiTrim!;
@@ -247,6 +253,13 @@ export function runTestBench(spec: BuildSpec, onProgress?: (p: CalProgress) => v
     }
     step++;
     if (!changed) break;
+  }
+
+  if (diesel) {
+    const took = (k: Float64Array) => k.some((v, i) => v < 0.99 && points[i] && Number.isFinite(points[i].rpm));
+    if (took(kEgt)) notes.add('Menge zurückgenommen: Abgastemperatur zu hoch.');
+    if (took(kSmoke)) notes.add('Menge zurückgenommen: Der Motor rußt (zu wenig Luft für den Diesel).');
+    if (took(kGear)) notes.add(`Drehmoment auf das Nennmoment des Getriebes begrenzt (${gearboxNm} Nm), wie im Serien-Steuergerät.`);
   }
 
   // points above the last measured rpm (beyond the limiter) take the last measured values

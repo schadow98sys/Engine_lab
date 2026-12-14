@@ -1,6 +1,7 @@
 import type { AppController } from '../../app/controller';
 import { MAX_SLOTS, readSlotData, validateSlotImport, type GarageStore, type Slot } from '../../app/garage';
-import { PRESETS, presetById } from '../../data/engines';
+import { PRESETS, defForSlot } from '../../data/engines';
+import { isNA } from '../../data/engines/firing';
 import type { EngineDefinition, InjectionSystem } from '../../data/engines/types';
 import { h, setText } from '../dom';
 
@@ -24,9 +25,10 @@ export function layoutText(d: EngineDefinition): string {
 }
 
 export function chargeText(d: EngineDefinition): string {
+  if (isNA(d)) return 'Sauger';
   if (d.turbo2 && d.eBooster) return 'Register-Biturbo + E-Verdichter';
   if (d.turbo2) return 'Register-Biturbo';
-  return 'VTG-Turbo';
+  return d.turbo.wastegate ? 'Turbo mit Wastegate' : 'VTG-Turbo';
 }
 
 interface SlotInfo {
@@ -56,6 +58,10 @@ export class GarageScreen {
   private renaming = '';
   private busy = false;
   private shown = false;
+  /** generated definitions of Builder slots (building one is not free) */
+  private readonly defCache = new Map<string, { build: unknown; def: EngineDefinition }>();
+  /** set by main: opens a Builder slot in the Builder */
+  onOpenBuilder: ((slot: Slot) => void) | null = null;
 
   constructor(app: AppController, garage: GarageStore) {
     this.app = app;
@@ -121,8 +127,17 @@ export class GarageScreen {
     this.grid.replaceChildren(...cards);
   }
 
+  private defOf(slot: Slot): EngineDefinition {
+    const c = this.defCache.get(slot.id);
+    if (c && c.build === slot.build) return c.def;
+    const def = defForSlot(slot.baseId, slot.id, slot.name, slot.build);
+    this.defCache.set(slot.id, { build: slot.build, def });
+    return def;
+  }
+
   private card(slot: Slot, index: number, inf: SlotInfo): HTMLElement {
-    const d = presetById(slot.baseId)!;
+    const d = this.defOf(slot);
+    const built = !!slot.build;
     const active = slot.id === this.app.def.id;
     const ps = Math.round(d.rated.powerKw * PS_PER_KW);
     const dt = d.drivetrain;
@@ -150,9 +165,9 @@ export class GarageScreen {
     const delLabel = this.confirmDelete === slot.id ? 'Wirklich?' : 'Löschen';
     return h(`section.panel.g-card${active ? '.active' : ''}` as 'section', { 'data-slot': slot.id },
       title,
-      h('div.g-sub', { text: `${d.displayName} · ${layoutText(d)}` }),
+      h('div.g-sub', { text: `${built ? 'Eigenbau' : d.displayName} · ${layoutText(d)}` }),
       h('div.g-specs', {},
-        kv('Serie', `${ps} PS · ${d.rated.torqueNm} Nm`),
+        kv(built ? 'Prüflauf' : 'Serie', `${ps} PS · ${d.rated.torqueNm} Nm`),
         kv('Einspritzung', INJ[d.injection.system]),
         kv('Aufladung', chargeText(d)),
         kv('Fahrzeug', dt ? dt.vehicle : '–'),
@@ -162,6 +177,7 @@ export class GarageScreen {
       ),
       h('div.g-actions', {},
         h('button.btn.primary', { text: active ? 'Geladen' : 'Laden', disabled: active || this.busy, onclick: () => void this.load(slot) }),
+        built ? h('button.btn', { text: 'Im Builder', title: 'Im Builder öffnen und umbauen', onclick: () => this.onOpenBuilder?.(slot) }) : null,
         h('button.btn', { text: 'Umbenennen', onclick: () => { this.renaming = slot.id; void this.render(); } }),
         h('button.btn', { text: 'Kopieren', disabled: this.garage.slots.length >= MAX_SLOTS, onclick: () => void this.duplicate(slot) }),
         h('button.btn', { text: 'Export', onclick: () => void this.exportSlot(slot) }),

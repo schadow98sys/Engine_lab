@@ -71,8 +71,10 @@ export function defaultBoost(spec: BuildSpec, rpm: readonly number[]): number[] 
     const mAt = airFlow(spec, r, b);
     const cap = 1.1 * flowRef;
     if (mAt > cap) b = Math.max(1.05, b * (cap / mAt));
-    // gentle taper towards the limiter (like production maps)
-    const taper = 1 - (spec.fuel === 'diesel' ? 0.08 : 0.15) * clamp01((r - 0.7 * spec.revLimit) / (0.3 * spec.revLimit));
+    // taper towards the limiter like production maps (they take back 15–45 % of the overpressure
+    // up there: turbine inlet temperature, back pressure, turbo efficiency)
+    const x = clamp01((r - 0.62 * spec.revLimit) / (0.38 * spec.revLimit));
+    const taper = 1 - (spec.fuel === 'diesel' ? 0.25 : 0.3) * x * (0.5 + 0.5 * x);
     return r2(1 + (b - 1) * taper);
   });
 }

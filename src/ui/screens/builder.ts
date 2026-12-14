@@ -26,9 +26,9 @@ const STEPS: { id: StepId; label: string }[] = [
   { id: 'head', label: 'Kopf' },
   { id: 'fuel', label: 'Einspritzung' },
   { id: 'charge', label: 'Aufladung' },
-  { id: 'flow', label: 'Ansaugung + Abgas' },
+  { id: 'flow', label: 'Luft + Abgas' },
   { id: 'internals', label: 'Innereien' },
-  { id: 'gearbox', label: 'Getriebe + Auto' },
+  { id: 'gearbox', label: 'Getriebe' },
   { id: 'build', label: 'Bauen' },
 ];
 
@@ -93,6 +93,8 @@ export class BuilderScreen {
   private msg = { text: '', err: false };
   private savedSlotId: string | null = null;
   private shown = false;
+  private prevBtn!: HTMLButtonElement;
+  private nextBtn!: HTMLButtonElement;
 
   constructor(app: AppController, garage: GarageStore) {
     this.app = app;
@@ -131,9 +133,9 @@ export class BuilderScreen {
         h('div.b-top', {}, this.startSel, this.editInfo),
         this.body,
         h('div.b-nav', {},
-          h('button.btn', { text: '‹ Zurück', onclick: () => this.go(STEPS[Math.max(0, this.stepIndex() - 1)].id) }),
+          this.prevBtn = h('button.btn', { text: '‹ Zurück', onclick: () => this.go(STEPS[Math.max(0, this.stepIndex() - 1)].id) }),
           h('span.head-spacer'),
-          h('button.btn.primary', { text: 'Weiter ›', onclick: () => this.go(STEPS[Math.min(STEPS.length - 1, this.stepIndex() + 1)].id) }),
+          this.nextBtn = h('button.btn.primary', { text: 'Weiter ›', onclick: () => this.go(STEPS[Math.min(STEPS.length - 1, this.stepIndex() + 1)].id) }),
         ),
       ),
       h('div.b-side', {}, h('section.panel.b-sum', {}, this.figs, this.canvas), h('section.panel.b-iss', {}, this.issuesEl)),
@@ -368,7 +370,7 @@ export class BuilderScreen {
           s.firingOrder = order;
           return true;
         }, 150);
-        fo.append(h('button.pill-btn', { text: 'Vorschlag', onclick: () => { this.fixFiring(true); this.changed(true); } }));
+        fo.lastElementChild!.replaceWith(h('button.pill-btn', { text: 'Vorschlag', onclick: () => { this.fixFiring(true); this.changed(true); } }));
         out.push(fo);
         const iv = h('p.b-note');
         this.valueEls.push(() => {
@@ -519,6 +521,8 @@ export class BuilderScreen {
     this.body.replaceChildren(...out);
     this.body.scrollTop = 0;
     for (const [id, b] of this.stepBtns) b.classList.toggle('on', id === this.step);
+    this.prevBtn.disabled = this.stepIndex() === 0;
+    this.nextBtn.disabled = this.stepIndex() === STEPS.length - 1;
     for (const f of this.valueEls) f();
     this.refresh();
   }
