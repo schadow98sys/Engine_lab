@@ -23,6 +23,8 @@ interface Ctx {
 
 /**
  * Prozeduraler R4-Diesel (Pumpe-Düse, VTG-Turbo) im Look eines Prüfstandsmotors.
+ * Benziner (Phase 4b): Zündspulen statt Glühkerzen, Drosselklappe + Schubumluftventil statt AGR,
+ * Saugrohr-Einspritzleiste oder FSI-Rail mit Hochdruckpumpe, 5-Ventil-Köpfe (3 Ein-, 2 Auslass).
  * Abgerundete Gussteile, Rippen, Schrauben, Schläuche entlang Kurven, echte Turbo-Schnecken.
  * Knoten-Namen folgen der GLB-Konvention (docs/GLB_MODELS.md), damit Rig + X-ray unverändert laufen.
  */
@@ -36,6 +38,7 @@ export function buildTdiEngine(def: EngineDefinition): THREE.Group {
   const c: Ctx = { def, k, m: engineMaterials(), root, n, halfLen, L: halfLen * 2, deckY, t: [0.0, 0.13, 0.235] };
   buildBlock(c);
   buildHead(c);
+  buildCoils(c);
   buildFrontEnd(c);
   buildRearEnd(c);
   buildIntake(c);
@@ -145,7 +148,20 @@ function buildHead(c: Ctx): void {
   // port flanges (intake −Z, exhaust +Z)
   head.add(mesh(rbox(L - 0.03, 0.05, 0.014, 0.005, 2), m.castAlu, [0, deckY + 0.05, -0.106]));
   head.add(mesh(rbox(L - 0.03, 0.046, 0.014, 0.005, 2), m.castAlu, [0, deckY + 0.046, 0.106]));
-  if (c.def.injection.system.startsWith('common-rail')) {
+  const sys = c.def.injection.system;
+  if (sys === 'petrol-direct') {
+    // FSI: slim rail on the intake side, injectors sit low in the head next to the intake ports
+    const x0 = k.cylX(0) - 0.04;
+    const x1 = k.cylX(n - 1) + 0.03;
+    head.add(mesh(cylX(0.009, x1 - x0, 18), m.forged, [(x0 + x1) / 2, deckY + 0.03, -0.128]));
+    for (let i = 0; i < n; i++) {
+      head.add(mesh(cylX(0.007, 0.022, 12).rotateY(Math.PI / 2), m.injector, [k.cylX(i), deckY + 0.03, -0.115]));
+      head.add(mesh(rbox(0.012, 0.01, 0.012, 0.002, 1), m.connector, [k.cylX(i), deckY + 0.043, -0.128]));
+    }
+    // cam-driven high-pressure pump at the gearbox end of the head with its line to the rail
+    head.add(mesh(lathe([[0, 0], [0.024, 0], [0.026, 0.01], [0.022, 0.06], [0.012, 0.072], [0, 0.072]], 24), m.castAlu, [x0 - 0.01, deckY + 0.09, -0.06]));
+    head.add(mesh(tube([[x0 - 0.01, deckY + 0.13, -0.06], [x0 - 0.03, deckY + 0.1, -0.1], [x0 + 0.01, deckY + 0.03, -0.128]], 0.003, 40, 8), m.zinc));
+  } else if (sys.startsWith('common-rail')) {
     // forged rail on the intake side with one high-pressure line per injector
     const x0 = k.cylX(0) - 0.05;
     const x1 = k.cylX(n - 1) + 0.03;
@@ -156,8 +172,8 @@ function buildHead(c: Ctx): void {
       head.add(mesh(tube([[x, deckY + 0.125, -0.074], [x, deckY + 0.145, -0.05], [x, deckY + 0.14, -0.02]], 0.0032, 40, 8), m.zinc));
     }
   }
-  // glow plug bosses + PD harness clips on the intake side
-  for (let i = 0; i < n; i++) head.add(mesh(cylX(0.008, 0.02, 10), m.copper, [k.cylX(i), deckY + 0.02, -0.112]));
+  // glow plug bosses + PD harness clips on the intake side (diesel only)
+  if (c.def.fuel === 'diesel') for (let i = 0; i < n; i++) head.add(mesh(cylX(0.008, 0.02, 10), m.copper, [k.cylX(i), deckY + 0.02, -0.112]));
 
   const cover = shell(c, 'valvecover');
   const yc = deckY + 0.098;
@@ -215,6 +231,20 @@ function buildHead(c: Ctx): void {
   gasket.name = N.gasket;
   gasket.add(mesh(gGeo, m.gasket, [0, deckY - 0.00005, 0]));
   c.root.add(gasket);
+}
+
+/** petrol: one ignition coil per cylinder standing in the valve cover (coil-on-plug) + harness */
+function buildCoils(c: Ctx): void {
+  if (c.def.fuel !== 'petrol') return;
+  const { m, k, n, deckY } = c;
+  const g = shell(c, 'coils');
+  const yc = deckY + 0.098 + 0.07;
+  for (let i = 0; i < n; i++) {
+    const x = k.cylX(i);
+    g.add(mesh(lathe([[0, 0], [0.012, 0], [0.012, 0.02], [0.016, 0.024], [0.016, 0.034], [0, 0.034]], 20), m.plasticGloss, [x, yc, 0]));
+    g.add(mesh(rbox(0.018, 0.012, 0.03, 0.003, 2), m.connector, [x, yc + 0.03, -0.018]));
+  }
+  g.add(mesh(tube([[k.cylX(0) - 0.04, yc + 0.03, -0.035], [k.cylX(n - 1) + 0.03, yc + 0.03, -0.035]], 0.005, 20, 8), m.rubber));
 }
 
 // ------------------------------------------------------------------ timing belt side (+X)
@@ -323,12 +353,34 @@ function buildIntake(c: Ctx): void {
   g.add(bolts(c, 0.0055, Array.from({ length: n + 1 }, (_, i) => ({
     p: [k.cylX(0) - k.boreSpacing / 2 + i * k.boreSpacing, deckY + 0.05, -0.113] as V3, r: [-Math.PI / 2, 0, 0] as V3,
   }))));
-  // EGR valve + throttle flap housing at the flywheel end of the plenum
-  g.add(mesh(rbox(0.06, 0.07, 0.07, 0.012, 3), m.castAlu, [-halfLen + 0.0, py, pz]));
-  g.add(mesh(cylX(0.026, 0.03, 24), m.castAlu, [-halfLen - 0.04, py, pz]));
-  g.add(mesh(lathe([[0, 0], [0.024, 0], [0.026, 0.03], [0.02, 0.05], [0, 0.052]], 24), m.blackOxide, [-halfLen + 0.0, py + 0.035, pz]));
-  // EGR pipe from the exhaust manifold over the head end
-  g.add(mesh(tube([[-halfLen + 0.0, py + 0.01, pz + 0.04], [-halfLen - 0.03, py + 0.03, -0.08], [-halfLen - 0.035, py + 0.02, 0.06], [-halfLen + 0.02, deckY + 0.04, 0.13]], 0.011), m.stainless));
+  if (c.def.fuel === 'petrol') {
+    // electronic throttle body (round bore, motor housing on the side) + diverter valve on the charge pipe
+    g.add(mesh(cylX(0.036, 0.05, 28), m.castAlu, [-halfLen - 0.005, py, pz]));
+    g.add(mesh(cylX(0.03, 0.052, 28), m.blackOxide, [-halfLen - 0.005, py, pz]));
+    g.add(mesh(rbox(0.05, 0.035, 0.03, 0.006, 2), m.plastic, [-halfLen - 0.005, py + 0.045, pz + 0.02]));
+    g.add(mesh(rbox(0.014, 0.012, 0.016, 0.003, 1), m.connector, [-halfLen + 0.02, py + 0.065, pz + 0.02]));
+    g.add(mesh(lathe([[0, 0], [0.018, 0], [0.019, 0.006], [0.017, 0.028], [0.009, 0.034], [0, 0.034]], 20), m.plasticGloss, [-halfLen - 0.05, py + 0.03, pz - 0.03]));
+    g.add(mesh(tube([[-halfLen - 0.05, py + 0.03, pz - 0.03], [-halfLen - 0.06, py - 0.02, pz - 0.05], [-halfLen - 0.04, py - 0.06, pz - 0.02]], 0.007), m.rubber));
+    if (c.def.injection.system === 'petrol-port') {
+      // port injection: fuel rail along the runners with one injector per port
+      const ry = deckY + 0.085;
+      const rz = -0.15;
+      g.add(mesh(cylX(0.009, k.cylX(n - 1) - k.cylX(0) + 0.08, 18), m.castAlu, [(k.cylX(0) + k.cylX(n - 1)) / 2, ry, rz]));
+      for (let i = 0; i < n; i++) {
+        g.add(mesh(lathe([[0, 0], [0.005, 0], [0.007, 0.014], [0.007, 0.03], [0, 0.03]], 14), m.injector, [k.cylX(i), ry - 0.03, rz + 0.01]));
+        g.add(mesh(rbox(0.012, 0.01, 0.012, 0.002, 1), m.connector, [k.cylX(i), ry + 0.006, rz - 0.012]));
+      }
+      // pressure regulator at the end of the rail
+      g.add(mesh(lathe([[0, 0], [0.012, 0], [0.012, 0.02], [0, 0.02]], 16), m.zinc, [k.cylX(n - 1) + 0.05, ry, rz]).rotateZ(Math.PI / 2));
+    }
+  } else {
+    // EGR valve + throttle flap housing at the flywheel end of the plenum
+    g.add(mesh(rbox(0.06, 0.07, 0.07, 0.012, 3), m.castAlu, [-halfLen + 0.0, py, pz]));
+    g.add(mesh(cylX(0.026, 0.03, 24), m.castAlu, [-halfLen - 0.04, py, pz]));
+    g.add(mesh(lathe([[0, 0], [0.024, 0], [0.026, 0.03], [0.02, 0.05], [0, 0.052]], 24), m.blackOxide, [-halfLen + 0.0, py + 0.035, pz]));
+    // EGR pipe from the exhaust manifold over the head end
+    g.add(mesh(tube([[-halfLen + 0.0, py + 0.01, pz + 0.04], [-halfLen - 0.03, py + 0.03, -0.08], [-halfLen - 0.035, py + 0.02, 0.06], [-halfLen + 0.02, deckY + 0.04, 0.13]], 0.011), m.stainless));
+  }
 }
 
 // ------------------------------------------------------------------ exhaust + VTG turbo (+Z)
@@ -540,7 +592,7 @@ function buildAccessories(c: Ctx): void {
   g.add(mesh(lathe([[0, 0], [0.03, 0], [0.032, 0.012], [0.032, 0.1], [0.026, 0.11], [0, 0.11]], 28), m.filter, [-halfLen - 0.03, -0.32, -0.25]));
   g.add(mesh(tube([[-halfLen - 0.03, -0.21, -0.25], [-halfLen - 0.05, 0.0, -0.2], [-halfLen - 0.07, deckY + 0.02, -0.06], [-halfLen - 0.05, deckY + 0.08, 0.0]], 0.0045), m.rubber));
   // glow plug supply line along the intake side of the head
-  g.add(mesh(tube([[-halfLen + 0.04, deckY + 0.02, -0.12], [0, deckY + 0.022, -0.122], [halfLen - 0.06, deckY + 0.02, -0.12]], 0.003), m.copper));
+  if (c.def.fuel === 'diesel') g.add(mesh(tube([[-halfLen + 0.04, deckY + 0.02, -0.12], [0, deckY + 0.022, -0.122], [halfLen - 0.06, deckY + 0.02, -0.12]], 0.003), m.copper));
 }
 
 // ------------------------------------------------------------------ moving internals
@@ -550,6 +602,8 @@ function buildInternals(c: Ctx): void {
   const bore = c.def.bore;
   const s = k.boreSpacing;
   const fourV = c.def.valvesPerCylinder >= 4;
+  const fiveV = c.def.valvesPerCylinder >= 5;
+  const petrol = c.def.fuel === 'petrol';
   const cr = c.def.injection.system.startsWith('common-rail');
   const crank = new THREE.Group();
   crank.name = N.crankshaft;
@@ -599,13 +653,15 @@ function buildInternals(c: Ctx): void {
     c.root.add(rod);
 
     // valves (tulip shape), intake −Z, exhaust +Z; 2V: one each, 4V (DOHC): two each side by side
+    // 5V (1.8 T): three smaller intake valves (the middle one further out), two exhaust valves
     for (const [kind, z] of [['in', -0.019], ['ex', 0.019]] as const) {
-      const offs = fourV ? [-0.0115, 0.0115] : [kind === 'in' ? -0.012 : 0.012];
+      const offs = fiveV && kind === 'in' ? [-0.0135, 0, 0.0135] : fourV ? [-0.0115, 0.0115] : [kind === 'in' ? -0.012 : 0.012];
       offs.forEach((dx, j) => {
         const v = new THREE.Group();
         v.name = kind === 'in' ? N.valveIn(i + 1, j + 1) : N.valveEx(i + 1, j + 1);
-        v.position.set(x + dx, deckY + 0.002, fourV ? z * 1.05 : z);
-        const head = fourV ? (kind === 'in' ? 0.0115 : 0.0102) : kind === 'in' ? 0.0155 : 0.0135;
+        const zz = fiveV && kind === 'in' ? (j === 1 ? -0.027 : -0.017) : fourV ? z * 1.05 : z;
+        v.position.set(x + dx, deckY + 0.002, zz);
+        const head = fiveV && kind === 'in' ? 0.0095 : fourV ? (kind === 'in' ? 0.0115 : 0.0102) : kind === 'in' ? 0.0155 : 0.0135;
         v.add(mesh(lathe([[0, 0], [head, 0], [head, 0.0015], [0.0045, 0.008], [0.003, 0.012], [0.003, 0.1], [0, 0.1]], 20), m.valve));
         v.add(mesh(new THREE.CylinderGeometry(head * 0.62, head * 0.62, 0.004, 16), m.steel, [0, 0.092, 0]));
         c.root.add(v);
@@ -613,7 +669,13 @@ function buildInternals(c: Ctx): void {
     }
     const inj = new THREE.Group();
     inj.position.set(x, deckY, 0);
-    if (cr) {
+    if (petrol) {
+      // spark plug in the middle of the valves: thread, hex, white insulator, terminal
+      inj.add(mesh(cylX(0.006, 0.018, 12).rotateZ(Math.PI / 2), m.steel, [0, 0.01, 0]));
+      inj.add(mesh(cylX(0.0085, 0.01, 6).rotateZ(Math.PI / 2), m.zinc, [0, 0.024, 0]));
+      inj.add(mesh(lathe([[0, 0], [0.0055, 0], [0.006, 0.01], [0.0045, 0.04], [0.004, 0.05], [0, 0.05]], 16), m.ceramic, [0, 0.029, 0]));
+      inj.add(mesh(cylX(0.0025, 0.008, 8).rotateZ(Math.PI / 2), m.steel, [0, 0.083, 0]));
+    } else if (cr) {
       // common-rail injector: slim body, solenoid/piezo head with connector, high-pressure inlet
       inj.add(mesh(lathe([[0, 0], [0.0035, 0], [0.005, 0.02], [0.0085, 0.03], [0.0085, 0.1], [0.011, 0.104], [0.011, 0.13], [0, 0.13]], 20), m.injector));
       inj.add(mesh(rbox(0.016, 0.014, 0.018, 0.003, 2), m.connector, [0, 0.13, 0.006]));
@@ -637,7 +699,7 @@ function buildInternals(c: Ctx): void {
       cm.position.set(0, deckY + 0.108, z);
       cm.add(mesh(cylX(0.011, n * s + 0.06, 16), m.steel));
       for (let i = 0; i < n; i++) {
-        for (const off of [-0.0115, 0.0115]) {
+        for (const off of fiveV && ci === 0 ? [-0.0135, 0, 0.0135] : [-0.0115, 0.0115]) {
           const geo = new THREE.ExtrudeGeometry(lobeShape, { depth: 0.008, bevelEnabled: false, curveSegments: 16 });
           geo.scale(1, 0.8, 0.8);
           geo.rotateY(Math.PI / 2);

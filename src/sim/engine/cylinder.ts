@@ -393,7 +393,7 @@ export class Cylinder {
     const pr = Math.min(1, ctx.pEm / this.p);
     // petrol: the hot blowdown mixes with the cooler displaced gas earlier (calibrated to ~950 °C at full load)
     // petrol: the exhaust port takes relatively more heat at small gas flows (part load)
-    if (this.petrol) this.portLoss = 0.74 + 0.13 * Math.min(1, this.m / this.mPortRef);
+    if (this.petrol) this.portLoss = 0.5 + 0.37 * Math.pow(Math.min(1, this.m / this.mPortRef), 0.8);
     let tExh = this.t * Math.pow(pr, (g - 1) / g) * (this.petrol ? this.portLoss : 1.12);
     const r = this.report;
     let afterburn = 0;

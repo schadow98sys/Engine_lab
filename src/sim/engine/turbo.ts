@@ -263,10 +263,17 @@ export class TurboSystem {
     // petrol: the boost sensor sits before the throttle (charge pressure)
     const pCtl = this.pCh;
     const errBar = (this.boostTargetPa - pCtl) / 1e5;
+    const iOld = this.vtgI;
     this.vtgI += d.vtgKi * errBar * dt;
     if (this.vtgI > 0.3) this.vtgI = 0.3;
     if (this.vtgI < -0.3) this.vtgI = -0.3;
     let vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
+    // wastegate: no wind-up while it is already shut and the turbo is still spooling
+    // (otherwise the boost overshoots far once it gets there)
+    if (d.wastegate && vtg < 0 && errBar > 0) {
+      this.vtgI = iOld;
+      vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
+    }
     if (d.vtgKd) {
       // D part on the measured boost: opens the vanes while the pressure is still rising fast
       // (big twin-turbo systems store a lot of shaft energy and would overshoot otherwise)
