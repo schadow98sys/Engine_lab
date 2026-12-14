@@ -181,6 +181,7 @@ export class GarageScreen {
     this.say(`Lade ${slot.name} …`);
     await this.app.persistNow();
     await this.garage.markLoaded(slot.id);
+    await this.app.audio.close();
     location.reload();
   }
 

@@ -45,7 +45,11 @@ app.onChange(syncScreens);
 syncScreens();
 
 // first touch anywhere unlocks audio (iOS policy)
-window.addEventListener('pointerdown', () => app.ensureAudio(), { once: true, capture: true });
+// iOS only counts some events as a gesture (touchend/click, not always pointerdown) and may
+// suspend the context after a reload or interruption, so every tap retries until it runs
+for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+  window.addEventListener(ev, () => app.ensureAudio(), { capture: true, passive: true });
+}
 
 // keyboard shortcuts for desktop
 window.addEventListener('keydown', (ev) => {
