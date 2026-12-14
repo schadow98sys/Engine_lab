@@ -62,7 +62,7 @@ export class LogsScreen {
     this.app = app;
     this.ch = app.logChannels;
     this.ch.forEach((c, i) => this.idx.set(c.id, i));
-    this.lanes = defaultLanes(app.def.fuel).map((l) => [...l]);
+    this.lanes = defaultLanes(app.def.fuel, app.def.aspiration).map((l) => [...l]);
     this.lo = new Float32Array(this.ch.length);
     this.hi = new Float32Array(this.ch.length);
 
@@ -96,7 +96,7 @@ export class LogsScreen {
     this.chanList = h('div.lg-chips');
     this.chanSheet = h('div.lg-sheet.panel.hidden', {},
       h('div.lg-sheet-head', {}, h('b', { text: 'Kanäle' }), h('span.note', { text: 'Antippen = ein/aus. Je Spur 2 Kanäle, max. 7 Spuren.' }), h('span.head-spacer'),
-        h('button.pill-btn', { text: 'Standard', onclick: () => { this.lanes = defaultLanes(app.def.fuel).map((l) => [...l]); this.lanesChanged(); } }),
+        h('button.pill-btn', { text: 'Standard', onclick: () => { this.lanes = defaultLanes(app.def.fuel, app.def.aspiration).map((l) => [...l]); this.lanesChanged(); } }),
         h('button.pill-btn', { text: 'Fertig', onclick: () => this.chanSheet.classList.add('hidden') })),
       this.chanList);
     this.savedList = h('div.lg-saved');

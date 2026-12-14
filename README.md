@@ -112,6 +112,31 @@ Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, si
 - **Phase 4b.2:** Zündfolgen R5 1-2-4-5-3 (2,5. Ordnung, das typische Fünfzylinder-Wobbeln), R6 1-5-3-6-2-4 (3. Ordnung, seidig), R3 1-2-3 (1,5. Ordnung, knurrig). Neue **Heckantriebs-Rolle** (Motor längs, Kardanwelle, nur die Hinterachse auf Rollen, vorn Radblöcke) und **quattro mit querem Motor** (Winkeltrieb am Getriebe, Kardanwelle nach hinten, alle vier Räder auf Rollen).
 - 3D: Zündspulen statt Glühkerzen, Drosselklappe + Schubumluftventil statt AGR, Hochdruckpumpe + Rail beim TFSI, 3 Einlassventile beim 20V.
 
+### Builder (B.1)
+
+Eigene Diesel und Benziner in 8 Schritten bauen: **Grundmotor** (Reihe 2–6 oder V 6–12 Zylinder, Bohrung, Hub, Pleuel, Verdichtung, Kurbelwelle, Zündfolge mit „Vorschlag“), **Kopf** (2/3/4/5 Ventile, Tellergrößen, Nockenwellen, VVT), **Einspritzung** (PD, VP44, CR Magnet/Piezo, Saugrohr, Direkt), **Aufladung** (Sauger, Turbo aus dem Baukasten 36–76 mm mit Turbine klein/mittel/groß, Register-Biturbo + E-Verdichter beim Diesel, Ladeluftkühler, Ladedruck), **Luft + Abgas** (Saugrohr-/Krümmerlänge, Rohr, Schalldämpfer), **Innereien** (Kolben, Pleuel, Kopfdichtung, Kurbelwelle, Ventilfedern, Begrenzer, Leerlauf), **Getriebe** (Vorlage, Gänge, Achse, Reifen, Masse, Antrieb) und **Bauen**.
+
+- Starten aus einer der 10 Vorlagen (alle Serienmotoren) oder leer. Rechts laufend: Hubraum, geschätzte Leistung/Drehmoment + Kurve, Zündabstand, Kolbengeschwindigkeit, Spitzendruck, Getriebe-Nennmoment und die Hinweise.
+- **Rot** = kann die Simulation nicht rechnen (Bauen gesperrt), **gelb** = darfst du bauen, geht aber wahrscheinlich kaputt oder läuft schlecht (wie mit Florian besprochen: nur Rot blockt).
+- **Prüflauf**: Der Motor läuft in der Simulation im Schnelldurchlauf warm auf dem Motorprüfstand und fährt jede Drehzahl unter Volllast. Wo eine Grenze überschritten wird, wird die Grund-Map vorsichtiger (Zündung bei Klopfen zurück, anfetten / Ladedruck runter bei zu heißem Abgas, Spritzbeginn früher oder später, Menge auf Ruß- und Getriebegrenze, Ladedruck runter wenn der Lader überdreht). Ergebnis: sicher, aber nicht optimal – Tunen ist dein Job. Gleicher Motor → gleiches Ergebnis.
+- Speichern als **neuer Slot** in der Garage (Karte „Eigenbau“, Werte „Prüflauf“, Knopf „Im Builder“ zum Umbauen). Umbau standardmäßig als neuer Slot; **Überschreiben** geht mit Warnung: neue Maps, alle Teile neu, Stunden und km bleiben. Export/Import der Eigenbauten wie bei den Serienmotoren (Import prüft die Bauanleitung).
+- Sauger bekommen keinen Turbo im 3D (Luftfilterkasten + Fallrohr), die Druckanzeige wird zur Saugrohr-Anzeige, keine BOOST-Leuchte, kein Boost-Tab, kein Turbo im Schadensmodell. Ungleichmäßige Zündabstände (z. B. V6 90° ohne Hubzapfenversatz, Crossplane-R4) laufen durch Simulation, Sound und 3D.
+- Neu im Schadensmodell für Eigenbauten: **Pleuel-Überdrehzahl** (Massenkräfte) und **Ventilflattern** (Ventile im Kopf, ab einer Drehzahl, die an Ventilgröße, Hub und Federn hängt).
+- **Nachbau-Test**: Alle 10 Vorlagen im Builder nachgebaut und durch den Prüflauf geschickt. Drehmoment überall innerhalb ±5 %, Leistung bei 8 von 10 innerhalb ±10 % (Unit-Test `tests/unit/builder.test.ts`):
+
+| Vorlage | Serie | Nachbau |
+|---|---|---|
+| 1.9 TDI PD | 105 PS / 250 Nm | 126 PS / 254 Nm (**+21 %** Leistung, siehe unten) |
+| 2.0 TDI CR | 150 / 320 | 159 / 319 |
+| 2.5 TDI V6 | 179 / 370 | 178 / 383 |
+| 3.0 TDI V6 | 224 / 450 | 243 / 464 |
+| 4.0 TDI V8 | 435 / 900 | 390 / 944 (−10 %) |
+| 1.8 T 20V | 179 / 235 | 192 / 247 |
+| 2.0 TFSI | 200 / 280 | 205 / 287 |
+| 2.5 TFSI R5 | 340 / 450 | 360 / 443 |
+| 3.0 R6 N55 | 306 / 400 | 313 / 405 |
+| 1.0 TSI R3 | 116 / 200 | 131 / 191 (**+13 %**, siehe unten) |
+
 ### Sound-Überarbeitung (14.12.)
 
 Florian: „klingt wie ein Spielzeugmotor, beim Ausrollen zischt es wie ein Reifen, der Luft verliert“. Geändert:
@@ -164,7 +189,8 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [x] Phase 4a.1: Diesel-Familie (2.0 TDI R4, 2.5 TDI V6, 3.0 TDI V6, 4.0 TDI V8), Garage, Motorzustand (Verschleiß/Stunden/km/Öl).
 - [x] Phase 4b.1: Ottomotor-Physik, Benzin-ECU, 1.8 T 20V + 2.0 TFSI.
 - [x] Phase 4b.2: 2.5 R5 Turbo, 3.0 R6 Turbo (Heck-Rolle), 1.0 R3 Turbo.
-- [ ] Builder (Diesel + Benziner) nach Phase 4b.
+- [x] Builder B.1: eigene Diesel + Benziner (Reihe + V), Prüflauf, Garage.
+- [ ] Builder B.2: ungleich lange Krümmer, Einzeldrosseln, Plenum, Kat/DPF, Schalldämpfer-Typen, Kompressor (Roots/Schraube/Radial), Twin-Scroll, E85/Methanol, Benzin-Register-Biturbo/E-Verdichter. Vergaser ganz am Ende.
 - [ ] Phase 4c: Exoten (Boxer-4, Boxer-6, V8 Crossplane/Flatplane/Twin-Turbo, V10, V12, Wankel, Motorrad-R4, Einzylinder, V2).
 - [ ] Phase 5: Service (Wartung + Diagnose).
 - [ ] Phase 6: Sample-Schicht, Sound Lab, Hörpositionen.
@@ -211,7 +237,7 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] Klang der neuen Motoren nur per Messung geprüft (Ordnungen, Nagelhärte, keine Klicks), **nicht nach Gehör** mit echten Aufnahmen abgestimmt.
 - [ ] Überdrehzahl des zweiten Turbos und des E-Verdichters steckt noch nicht im Schadensmodell (nur der Haupt-Turbo).
 - [ ] 3D: V6/V8 und 2.0 CR sind prozedural und vereinfacht (z. B. keine Ladeluftstrecke zum V8-Plenum, Rail beim V-Motor nur angedeutet). Allrad-Rolle zeigt Reifen auf je einer Rolle, Hinterachse liegt im Raum außerhalb des Schattenbereichs.
-- [ ] Builder (eigene Motoren) kommt nach Phase 4b (Diesel + Benziner).
+- [x] Builder (eigene Motoren) – B.1 fertig.
 
 ### Offene Punkte aus Phase 4b.1
 - [ ] **Leerlauf-EGT** der Benziner ~670 °C, echt eher 450–550 °C (Wärmeverlust im Krümmer stark vereinfacht). Volllast ~830–870 °C passt.
@@ -228,3 +254,14 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] R3 ohne Ausgleichswelle: die Massenkraft-Vibration (1. Ordnung) ist nur im Klang, nicht im 3D-Motorlager zu sehen.
 - [ ] 3D: R3/R5/R6 kommen aus dem Reihenmotor-Generator (gleiche Bauteile wie R4, nur länger/kürzer); BMW-typische Details (Ansaugbrücke seitlich, Twin-Scroll-Krümmer) nur angedeutet. Hinterachse der quer eingebauten quattro-Rolle liegt weit hinten außerhalb des Schattenbereichs.
 - [ ] Klang der neuen Motoren nur per Ordnungsanalyse geprüft, nicht nach Gehör mit echten Aufnahmen.
+
+### Offene Punkte aus Builder B.1
+- [ ] **Nachbau 1.9 TDI +21 % Leistung:** Das Serien-Steuergerät des 105-PS-PD fährt oben sehr mager (λ ≈ 1,66) und nimmt Ladedruck stark zurück – eine gedrosselte Serien-Version (die gleiche Hardware kann mehr). Der Prüflauf hält die normale Rußgrenze ein und kommt deshalb auf 126 PS. Drehmoment passt (+2 %).
+- [ ] **Nachbau 1.0 TSI +13 %:** Gleicher Grund, die Serie nimmt oben fast die Hälfte des Ladedrucks zurück. Drehmoment passt (−5 %).
+- [ ] **Nachbau 4.0 TDI V8 −10 %:** Der Baukasten-Lader ist kleiner als der Serien-Lader (max. 76 mm), dadurch heißeres Abgas oben. An der Kante der Toleranz.
+- [ ] Die **Schätzung** im Builder (vor dem Prüflauf, mit „~“) liegt bis ~30 % daneben (beim 1.9 TDI ~136 statt 126 PS). Erst der Prüflauf zählt.
+- [ ] Benziner mit **Register-Biturbo oder E-Verdichter** sind im Builder rot (die Benzin-Steuerung dafür fehlt) → B.2.
+- [ ] Bauformen **Boxer, VR/W, Einzylinder, Wankel** ausgegraut → Phase 4c.
+- [ ] 3D-Eigenbau nutzt die vorhandenen Generatoren (Reihe / V): Ventilgrößen, Nocken, Pleuellänge sieht man nicht, Bohrung/Hub/Zylinderzahl/Bankwinkel schon. Keine kleine 3D-Vorschau im Builder selbst.
+- [ ] Klang der Eigenbauten kommt aus denselben Bausteinen wie die Serienmotoren (Zündabstände, Hubraum, Aufladung); geprüft ohne Klicks/Übersteuern, nicht nach Gehör.
+- [ ] Prüflauf dauert im Browser ~15–40 s je nach Motor (läuft im Hintergrund-Worker, die App bleibt bedienbar).

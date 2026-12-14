@@ -5,6 +5,7 @@ import { GLB_NODE_NAMES as N } from '../engine-visual';
 import { Kinematics } from '../kinematics';
 import { boltGeo, clampGeo, curve, cylX, instanced, lathe, mesh, rbox, sweep, tube, twoCircleHull, volute, voluteAim, voluteEnd, type V3 } from './geom';
 import { engineMaterials, type EngineMats } from './materials';
+import { isNA } from '../../data/engines/firing';
 
 const TURBO_NODES = { wheel: N.turboWheel, vtgRod: N.vtgRod } as const;
 
@@ -359,8 +360,10 @@ function buildIntake(c: Ctx): void {
     g.add(mesh(cylX(0.03, 0.052, 28), m.blackOxide, [-halfLen - 0.005, py, pz]));
     g.add(mesh(rbox(0.05, 0.035, 0.03, 0.006, 2), m.plastic, [-halfLen - 0.005, py + 0.045, pz + 0.02]));
     g.add(mesh(rbox(0.014, 0.012, 0.016, 0.003, 1), m.connector, [-halfLen + 0.02, py + 0.065, pz + 0.02]));
-    g.add(mesh(lathe([[0, 0], [0.018, 0], [0.019, 0.006], [0.017, 0.028], [0.009, 0.034], [0, 0.034]], 20), m.plasticGloss, [-halfLen - 0.05, py + 0.03, pz - 0.03]));
-    g.add(mesh(tube([[-halfLen - 0.05, py + 0.03, pz - 0.03], [-halfLen - 0.06, py - 0.02, pz - 0.05], [-halfLen - 0.04, py - 0.06, pz - 0.02]], 0.007), m.rubber));
+    if (!isNA(c.def)) {
+      g.add(mesh(lathe([[0, 0], [0.018, 0], [0.019, 0.006], [0.017, 0.028], [0.009, 0.034], [0, 0.034]], 20), m.plasticGloss, [-halfLen - 0.05, py + 0.03, pz - 0.03]));
+      g.add(mesh(tube([[-halfLen - 0.05, py + 0.03, pz - 0.03], [-halfLen - 0.06, py - 0.02, pz - 0.05], [-halfLen - 0.04, py - 0.06, pz - 0.02]], 0.007), m.rubber));
+    }
     if (c.def.injection.system === 'petrol-port') {
       // port injection: fuel rail along the runners with one injector per port
       const ry = deckY + 0.085;
@@ -401,6 +404,17 @@ function buildExhaustAndTurbo(c: Ctx): void {
   for (let i = 0; i < n; i++) {
     const x = k.cylX(i);
     g.add(mesh(tube([[x, portY, 0.108], [x, portY - 0.004, 0.126], [x, logY + 0.012, logZ - 0.006], [x, logY, logZ]], 0.017, 200, 14), m.hotIron));
+  }
+  if (isNA(c.def)) {
+    // naturally aspirated (Builder): collector straight into the downpipe, no turbo
+    const dpn: V3[] = [[turbX, logY, logZ], [turbX + 0.02, logY - 0.05, logZ + 0.03], [turbX + 0.08, ty - 0.08, tz + 0.03], [turbX + 0.14, -0.22, tz + 0.06], [turbX + 0.16, -0.33, tz + 0.08]];
+    g.add(mesh(tube(dpn, 0.027, 160, 20), m.stainless));
+    addBellows(c, g, dpn, 0.032);
+    const out = new THREE.Object3D();
+    out.name = 'exhaust_out';
+    out.position.set(turbX + 0.16, -0.36, tz + 0.08);
+    g.add(out);
+    return;
   }
   g.add(mesh(tube([[turbX, logY, logZ], [turbX, logY - 0.02, logZ + 0.02], [inlet[0], inlet[1] + 0.006, inlet[2]]], 0.024, 200, 18), m.hotIron));
   g.add(mesh(rbox(L - 0.05, 0.05, 0.012, 0.004, 2), m.hotIron, [0, portY, 0.112]));
@@ -473,14 +487,19 @@ function buildExhaustAndTurbo(c: Ctx): void {
   // downpipe with flex section → extraction hose to the floor
   const dp: V3[] = [[turbX + 0.05, ty, tz], [turbX + 0.1, ty - 0.01, tz + 0.01], [turbX + 0.16, ty - 0.1, tz + 0.04], [turbX + 0.18, -0.22, tz + 0.06], [turbX + 0.2, -0.33, tz + 0.08]];
   turbo.add(mesh(tube(dp, 0.029, 140, 20), m.stainless));
-  const bellows = lathe(Array.from({ length: 13 }, (_, i) => [i % 2 ? 0.034 : 0.031, i * 0.005] as [number, number]), 28);
+  addBellows(c, turbo, dp, 0.031);
+}
+
+/** flex section (bellows) on a downpipe at 70 % of its length */
+function addBellows(c: Ctx, parent: THREE.Object3D, dp: V3[], r: number): void {
+  const bellows = lathe(Array.from({ length: 13 }, (_, i) => [i % 2 ? r + 0.003 : r, i * 0.005] as [number, number]), 28);
   const bq = curve(dp);
   const bp = bq.getPointAt(0.7);
   const bt = bq.getTangentAt(0.7);
-  const bm = mesh(bellows, m.brushed, [bp.x, bp.y, bp.z]);
+  const bm = mesh(bellows, c.m.brushed, [bp.x, bp.y, bp.z]);
   bm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), bt);
   bm.translateY(-0.03);
-  turbo.add(bm);
+  parent.add(bm);
 }
 
 /** volute parameters: base radius, growth, straight outlet length, wanted outlet direction (dy, dz) */
@@ -513,8 +532,26 @@ function compressorOutlet(c: Ctx): { p: V3; dir: V3 } {
 // ------------------------------------------------------------------ charge air, intercooler, coolant
 
 function buildChargeAndCoolant(c: Ctx): void {
-  const { m, halfLen, deckY } = c;
   const g = shell(c, 'hoses');
+  if (isNA(c.def)) buildAirBox(c, g);
+  else buildChargePipes(c, g);
+  buildCoolant(c, g);
+}
+
+/** naturally aspirated: air filter box on the stand → intake hose to the throttle */
+function buildAirBox(c: Ctx, g: THREE.Group): void {
+  const { m, halfLen, deckY } = c;
+  const box: V3 = [-halfLen - 0.2, deckY - 0.02, -0.3];
+  g.add(mesh(rbox(0.2, 0.09, 0.16, 0.02, 3), m.blackOxide, box));
+  g.add(mesh(rbox(0.21, 0.012, 0.17, 0.005, 1), m.rubber, [box[0], box[1] + 0.03, box[2]]));
+  g.add(instanced(boltGeo(0.006), m.zinc, [-0.08, 0.08].flatMap((x) => [-0.07, 0.07].map((z) => ({ p: [box[0] + x, box[1] + 0.045, box[2] + z] as V3 })))));
+  const hose: V3[] = [[box[0] + 0.06, box[1] + 0.03, box[2] + 0.08], [box[0] + 0.1, deckY + 0.06, -0.24], [-halfLen - 0.07, deckY + 0.068, -0.2]];
+  g.add(mesh(tube(hose, 0.03, 120, 18), m.rubber));
+  g.add(clamps(c, 0.03, [{ p: hose[2], dir: [1, 0, 0] }]));
+}
+
+function buildChargePipes(c: Ctx, g: THREE.Group): void {
+  const { m, halfLen, deckY } = c;
   const out = compressorOutlet(c);
   const o = new THREE.Vector3(...out.p);
   const d = new THREE.Vector3(...out.dir).normalize();
@@ -551,6 +588,10 @@ function buildChargeAndCoolant(c: Ctx): void {
   cpl(hot, 0.88);
   cpl(cold, 0.08);
   cpl(cold, 0.93);
+}
+
+function buildCoolant(c: Ctx, g: THREE.Group): void {
+  const { m, halfLen, deckY } = c;
 
   // coolant: thermostat housing on the head (+X, −Z) → conditioning unit on the floor
   const th: V3 = [halfLen - 0.035, deckY + 0.012, -0.123];

@@ -1,4 +1,8 @@
+import type { EngineDefinition } from '../../data/engines/types';
 import type { TableSpec } from './types';
+
+/** boost tables only exist with a charger (Builder: naturally aspirated engines have none) */
+const charged = (d: EngineDefinition): boolean => d.aspiration !== 'na';
 
 /**
  * Benzin-Kennfelder (Motronic-Struktur, vereinfacht). Reihenfolge = Anzeige-Reihenfolge.
@@ -82,6 +86,7 @@ export const PETROL_TABLES: readonly TableSpec[] = [
     help: 'Ziel-Ladedruck vor der Drosselklappe (absolut). Das Wastegate regelt darauf. Mehr Druck = mehr Luft = mehr Leistung, aber mehr Klopfneigung und höhere Ladeluft-Temperatur.',
     tiles: ['rpm', 'pedal', 'boost', 'wg', 'map', 'knock', 'lambda', 'egt'],
     quickTuneNone: 'Kein Messziel: der Ladedruck ist deine Entscheidung.',
+    when: charged,
   },
   {
     id: 'boost.wg', group: 'BOOST', title: 'Wastegate-Duty', unit: '% zu', decimals: 0, step: 1, min: 0, max: 100,
@@ -90,6 +95,7 @@ export const PETROL_TABLES: readonly TableSpec[] = [
     tiles: ['rpm', 'boost', 'wg', 'map', 'knock', 'lambda', 'egt', 'soi'],
     quickTune: 'vtg-actual',
     learn: true,
+    when: charged,
   },
   {
     id: 'boost.limit', group: 'BOOST', title: 'Ladedruck-Begrenzung', unit: 'bar abs', decimals: 2, step: 0.05, min: 1.2, max: 3.4,
@@ -97,6 +103,7 @@ export const PETROL_TABLES: readonly TableSpec[] = [
     help: 'Schutzgrenze: liegt der Ladedruck länger als 0,3 s darüber, macht das Steuergerät die Drosselklappe teilweise zu und öffnet das Wastegate. Die BOOST-Lampe geht an.',
     tiles: ['rpm', 'boost', 'wg', 'map', 'knock', 'lambda', 'egt', 'soi'],
     quickTuneNone: 'Kein Messziel: das ist eine Schutzgrenze.',
+    when: charged,
   },
   {
     id: 'idle.target', group: 'IDLE', title: 'Leerlauf-Soll', unit: 'rpm', decimals: 0, step: 10, min: 500, max: 1600,

@@ -3,6 +3,7 @@ import { fillFrame } from '../app/frame';
 import { AF, SIM_RATES, type MainToWorker, type SimPerf, type WorkerToMain } from '../app/protocol';
 import { defForSlot } from '../data/engines';
 import type { EngineDefinition } from '../data/engines/types';
+import type { SlotBuild } from '../data/engines/builder/spec';
 import { EngineSim, type SimSnapshot } from './engine-sim';
 import { channelsFor } from './log-channels';
 import { LogRecorder } from './log-recorder';
@@ -19,8 +20,8 @@ let snap: SimSnapshot;
 let logRec: LogRecorder;
 let pullRec: PullRecorder;
 
-function init(baseId: string, slotId: string, name: string): void {
-  def = defForSlot(baseId, slotId, name);
+function init(baseId: string, slotId: string, name: string, build?: SlotBuild | null): void {
+  def = defForSlot(baseId, slotId, name, build);
   sim = new EngineSim(def);
   snap = sim.snapshot();
   logRec = new LogRecorder(channelsFor(def));
@@ -131,7 +132,7 @@ function tick(): void {
 self.onmessage = (ev: MessageEvent<MainToWorker>) => {
   const m = ev.data;
   if (m.type === 'init') {
-    init(m.baseId, m.slotId, m.name);
+    init(m.baseId, m.slotId, m.name, m.build);
     return;
   }
   if (!sim) return;

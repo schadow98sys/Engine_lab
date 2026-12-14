@@ -53,10 +53,11 @@ test('dyno: start, idle, hold WOT, x-ray, settings – no console errors', async
 
 test('disabled screens are not clickable and say which phase they come in', async ({ page }) => {
   await page.goto('/');
-  const builder = page.locator('.nav-item[data-screen="builder"]');
-  await expect(builder).toBeDisabled();
-  await expect(builder).toHaveAttribute('title', /Phase 4a\.2/);
-  // logs exist since phase 3, garage since phase 4a.1
+  const service = page.locator('.nav-item[data-screen="service"]');
+  await expect(service).toBeDisabled();
+  await expect(service).toHaveAttribute('title', /Phase 5/);
+  // logs exist since phase 3, garage since phase 4a.1, builder since B.1
+  await expect(page.locator('.nav-item[data-screen="builder"]')).toBeEnabled();
   await expect(page.locator('.nav-item[data-screen="logs"]')).toBeEnabled();
   await expect(page.locator('.nav-item[data-screen="garage"]')).toBeEnabled();
 });

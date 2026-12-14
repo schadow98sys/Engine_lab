@@ -5,6 +5,7 @@ import { Kinematics } from '../kinematics';
 import { cylX, instanced, lathe, mesh, rbox, sweep, tube, twoCircleHull, volute, voluteAim, type V3 } from './geom';
 import { engineMaterials, type EngineMats } from './materials';
 import { mergeStatic } from './merge';
+import { isNA } from '../../data/engines/firing';
 
 /**
  * Prozeduraler V-Diesel (V6 / V8, 90°) aus den Motordaten: zwei geneigte Zylinderbänke,
@@ -287,7 +288,13 @@ function buildIntake(c: Ctx): void {
     // throttle / EGR flap at the front, pipe from the intercooler
     g.add(mesh(cylX(0.034, 0.05, 28), m.blastAlu, [halfLen - 0.12, py, 0]));
     g.add(mesh(rbox(0.05, 0.05, 0.05, 0.01, 2), m.connector, [halfLen - 0.12, py + 0.05, 0.02]));
-    g.add(mesh(tube([[halfLen - 0.1, py, 0], [halfLen + 0.02, py + 0.02, 0.05], [halfLen + 0.1, py - 0.05, 0.25], [halfLen + 0.05, 0.05, 0.36]], 0.03, 120, 18), m.rubber));
+    if (isNA(c.def)) {
+      // air filter box in front of the engine instead of the intercooler pipe
+      const box: V3 = [halfLen + 0.16, py + 0.02, 0.22];
+      g.add(mesh(rbox(0.16, 0.09, 0.2, 0.02, 3), m.blackOxide, box));
+      g.add(mesh(rbox(0.17, 0.012, 0.21, 0.005, 1), m.rubber, [box[0], box[1] + 0.03, box[2]]));
+      g.add(mesh(tube([[halfLen - 0.1, py, 0], [halfLen + 0.02, py + 0.02, 0.04], [box[0] - 0.04, box[1], box[2] - 0.11]], 0.032, 120, 18), m.rubber));
+    } else g.add(mesh(tube([[halfLen - 0.1, py, 0], [halfLen + 0.02, py + 0.02, 0.05], [halfLen + 0.1, py - 0.05, 0.25], [halfLen + 0.05, 0.05, 0.36]], 0.03, 120, 18), m.rubber));
   } else {
     // hot V: intake manifolds on the outer sides of the banks, fed from a common throttle at the front
     for (let b = 0; b < 2; b++) {
@@ -398,7 +405,21 @@ function buildExhaust(c: Ctx): void {
     }
     logs.push([a, e]);
   }
-  if (!hotV) {
+  if (isNA(c.def)) {
+    // naturally aspirated (Builder): each bank's manifold straight down into its own downpipe
+    for (let b = 0; b < 2; b++) {
+      const a = logs[b][0];
+      const s = Math.sign(a[2]) || 1;
+      const dp: V3[] = [a, [a[0] - 0.03, a[1] - 0.06, a[2] + s * 0.04], [a[0] - 0.05, -0.15, a[2] + s * 0.07], [a[0] - 0.06, -0.33, a[2] + s * 0.09]];
+      g.add(mesh(tube(dp, 0.026, 140, 18), m.stainless));
+      if (b === 0) {
+        const out = new THREE.Object3D();
+        out.name = 'exhaust_out';
+        out.position.set(a[0] - 0.06, -0.36, a[2] + s * 0.09);
+        g.add(out);
+      }
+    }
+  } else if (!hotV) {
     // one turbo behind the V (above the bell housing); both manifolds run back to it
     const tp: V3 = [-halfLen + 0.02, deckY * Math.cos(c.tilt[0]) + 0.12, 0];
     for (let b = 0; b < 2; b++) {

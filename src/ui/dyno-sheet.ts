@@ -1,3 +1,4 @@
+import { isNA } from '../data/engines/firing';
 import type { AppController } from '../app/controller';
 import { MAX_COMPARE, runFactor, runPeaks, standLabel } from '../app/runs';
 import { NORM_LABEL, NORM_SHORT, type CorrectionNorm } from '../sim/correction';
@@ -94,6 +95,7 @@ export class DynoSheet {
     this.app = app;
     const seg = h('div.seg.ds-tabs');
     for (const t of Object.keys(TABS) as Tab[]) {
+      if (t === 'boost' && isNA(app.def)) continue; // naturally aspirated: nothing to show
       const b = h('button', { text: TABS[t].label, onclick: () => this.setTab(t) });
       this.tabBtns.set(t, b);
       seg.append(b);

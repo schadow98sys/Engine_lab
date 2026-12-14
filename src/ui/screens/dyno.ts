@@ -1,3 +1,4 @@
+import { isNA } from '../../data/engines/firing';
 import type { AppController } from '../../app/controller';
 import { DynoScene, type SceneState } from '../../render/dyno-scene';
 import type { SimSnapshot } from '../../sim/engine-sim';
@@ -70,9 +71,11 @@ export class DynoScreen {
       size: 104, min: 0, max: Math.ceil((gov.endRpm + 150) / 1000), major: 1, minor: 0.5, label: (v) => String(v), title: 'RPM x1000',
       format: (v) => String(Math.round(v * 1000)), amberFrom: gov.startRpm / 1000, redFrom: gov.endRpm / 1000, valueFontSize: 14,
     });
+    // naturally aspirated (Builder): the same gauge shows the manifold vacuum
+    const na = isNA(app.def);
     this.boost = new Gauge({
-      size: 80, min: -1, max: 2.5, major: 1, minor: 0.5, label: (v) => String(v), title: 'BOOST bar',
-      format: (v) => v.toFixed(2), valueFontSize: 11,
+      size: 80, min: -1, max: na ? 0.5 : 2.5, major: na ? 0.5 : 1, minor: na ? 0.25 : 0.5, label: (v) => String(v), title: na ? 'SAUGROHR bar' : 'BOOST bar',
+      format: (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2), valueFontSize: 11,
     });
     const gauges = h('div.panel.gauges', {}, h('div.gauge', {}, this.tacho.root), h('div.gauge', {}, this.boost.root));
 

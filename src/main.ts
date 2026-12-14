@@ -9,6 +9,7 @@ import { AppController } from './app/controller';
 import { defForSlot } from './data/engines';
 import { GarageStore } from './app/garage';
 import { DynoScreen } from './ui/screens/dyno';
+import { BuilderScreen } from './ui/screens/builder';
 import { GarageScreen } from './ui/screens/garage';
 import { LogsScreen } from './ui/screens/logs';
 import { SettingsScreen } from './ui/screens/settings';
@@ -19,9 +20,9 @@ import { DamagePanel } from './ui/damage-panel';
 const garage = new GarageStore();
 await garage.load();
 const slot = garage.current;
-const def = defForSlot(slot.baseId, slot.id, slot.name);
+const def = defForSlot(slot.baseId, slot.id, slot.name, slot.build);
 void garage.markLoaded(slot.id);
-const app = new AppController(def);
+const app = new AppController(def, slot.build ?? null);
 const shell = new Shell(app);
 const dyno = new DynoScreen(app);
 const settings = new SettingsScreen(app);
@@ -29,9 +30,11 @@ const tune = new TuneScreen(app);
 const logs = new LogsScreen(app);
 const damage = new DamagePanel(app);
 const garageScreen = new GarageScreen(app, garage);
+const builder = new BuilderScreen(app, garage);
+garageScreen.onOpenBuilder = (s) => builder.openSlot(s);
 shell.setSlot(garage.slots.indexOf(slot) + 1, slot.name);
 dyno.onCondition = () => damage.showStatus();
-shell.main.append(garageScreen.root, dyno.root, tune.root, logs.root, settings.root, damage.root);
+shell.main.append(garageScreen.root, builder.root, dyno.root, tune.root, logs.root, settings.root, damage.root);
 document.getElementById('app')!.append(shell.root);
 
 function syncScreens(): void {
@@ -40,6 +43,7 @@ function syncScreens(): void {
   logs.root.classList.toggle('active', app.screen === 'logs');
   settings.root.classList.toggle('active', app.screen === 'settings');
   garageScreen.root.classList.toggle('active', app.screen === 'garage');
+  builder.root.classList.toggle('active', app.screen === 'builder');
 }
 app.onChange(syncScreens);
 syncScreens();

@@ -132,11 +132,15 @@ const EBOOST_CHANNELS: readonly LogChannel[] = [
 const channelCache = new WeakMap<object, readonly LogChannel[]>();
 
 /** The same definition always gives the same list (worker and main thread must agree on the order). */
-export function channelsFor(def: Pick<EngineDefinition, 'fuel' | 'injection' | 'turbo2' | 'eBooster' | 'drivetrain'>): readonly LogChannel[] {
+/** channels that only exist with a charger (hidden for naturally aspirated Builder engines) */
+const CHARGER_IDS = new Set(['boost', 'boostTarget', 'vtg', 'turbo', 'wg', 'wgDuty', 'bov', 'charge']);
+
+export function channelsFor(def: Pick<EngineDefinition, 'fuel' | 'injection' | 'turbo2' | 'eBooster' | 'drivetrain' | 'aspiration'>): readonly LogChannel[] {
   const hit = channelCache.get(def);
   if (hit) return hit;
+  const na = def.aspiration === 'na';
   if (def.fuel === 'petrol') {
-    const out: LogChannel[] = [...PETROL_CHANNELS];
+    const out: LogChannel[] = PETROL_CHANNELS.filter((c) => !na || !CHARGER_IDS.has(c.id));
     if (def.drivetrain) out.push(...DRIVETRAIN_CHANNELS);
     channelCache.set(def, out);
     return out;
@@ -145,6 +149,7 @@ export function channelsFor(def: Pick<EngineDefinition, 'fuel' | 'injection' | '
   const cr = sys === 'common-rail-solenoid' || sys === 'common-rail-piezo';
   const out: LogChannel[] = [];
   for (const c of DIESEL_CHANNELS) {
+    if (na && CHARGER_IDS.has(c.id)) continue;
     if (c.id === 'duration' && sys !== 'pumpe-duese') continue;
     if (c.id === 'pilot' && def.injection.pilotMg <= 0) continue;
     out.push(c);
@@ -159,8 +164,13 @@ export function channelsFor(def: Pick<EngineDefinition, 'fuel' | 'injection' | '
   return out;
 }
 
-export function defaultLanes(fuel: FuelType): readonly (readonly string[])[] {
-  return fuel === 'diesel' ? DIESEL_DEFAULT_LANES : PETROL_DEFAULT_LANES;
+/** naturally aspirated: the boost lanes show manifold pressure / air mass instead */
+const NA_LANE: Record<string, string> = { boost: 'air', boostTarget: 'oilP', charge: 'map', vtg: 'oilP', wg: 'mg' };
+
+export function defaultLanes(fuel: FuelType, aspiration?: 'turbo' | 'na'): readonly (readonly string[])[] {
+  const lanes = fuel === 'diesel' ? DIESEL_DEFAULT_LANES : PETROL_DEFAULT_LANES;
+  if (aspiration !== 'na') return lanes;
+  return lanes.map((l) => l.map((id) => NA_LANE[id] ?? id));
 }
 
 /** sample rate of the data log */

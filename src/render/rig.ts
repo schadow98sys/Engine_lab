@@ -128,6 +128,7 @@ export class RiggedEngineVisual implements EngineVisual {
       else if (p.kind === 'bearing') node = this.crank;
       else if (p.kind === 'turbo') node = find(`${N.shellPrefix}turbo`);
       else if (p.kind === 'gasket') node = find(N.gasket);
+      else if (p.kind === 'valves') node = find(`${N.shellPrefix}head`); // valves sit in the head
       else node = find(p.kind); // gearbox / clutch nodes (roller stand, optional)
       const mats: EmissiveMat[] = [];
       node?.traverse((o) => {

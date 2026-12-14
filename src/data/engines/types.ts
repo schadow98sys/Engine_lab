@@ -49,6 +49,16 @@ export interface EngineDefinition {
   cylinders: number;
   /** firing order, 1-based cylinder numbers */
   firingOrder: readonly number[];
+  /**
+   * firing TDC of each cylinder in crank degrees (index = cylinder − 1, 0…720), for uneven firing
+   * intervals (Builder: crank throws + bank angle). Missing = even spacing in firing order.
+   * Use `tdcOffsets(def)` instead of reading this directly.
+   */
+  firingTdc?: readonly number[];
+  /** naturally aspirated (Builder): no charger, `turbo` only keeps the unused defaults. Missing = turbocharged */
+  aspiration?: 'turbo' | 'na';
+  /** built in the Builder (BuildSpec stored in the garage slot) */
+  custom?: boolean;
   bore: number; // m
   stroke: number; // m
   conrod: number; // m
@@ -137,7 +147,13 @@ export interface EngineDefinition {
      * engine-specific strength (bigger/newer engines are designed for higher peak pressures).
      * Missing values use the 1.9 TDI defaults in src/sim/damage.ts LIMITS.
      */
-    limits?: { rodFatigueBar?: number; rodBendBar?: number; rodBreakBentBar?: number; gasketBar?: number; gasketBoostAbs?: number };
+    limits?: {
+      rodFatigueBar?: number; rodBendBar?: number; rodBreakBentBar?: number; gasketBar?: number; gasketBoostAbs?: number;
+      /** piston creep onset (°C) and knock erosion rate (forged pistons are tougher) */
+      pistonOnsetC?: number; knockRate?: number;
+      /** over-revving: rods fatigue above this speed (inertia load), valves float above this speed (Builder engines) */
+      rodMaxRpm?: number; valveFloatRpm?: number;
+    };
   };
 
   turbo: TurboSpec;
