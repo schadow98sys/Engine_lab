@@ -1,4 +1,5 @@
-import { PRESETS, presetById, DEFAULT_PRESET_ID } from '../data/engines';
+import { PRESETS, presetById, DEFAULT_PRESET_ID, CUSTOM_BASE_ID } from '../data/engines';
+import { BUILD_SPEC_VERSION, type SlotBuild } from '../data/engines/builder/spec';
 import { deleteRecordsOf, deleteSetting, loadSetting, saveSetting } from './storage';
 
 /** One engine in the garage. Maps, runs, logs, damage and engine state are stored under its id. */
@@ -9,7 +10,14 @@ export interface Slot {
   baseId: string;
   createdAt: number;
   lastUsedAt: number;
+  /** Builder engine (baseId 'custom'): its BuildSpec + test-run calibration */
+  build?: SlotBuild;
 }
+
+const validBuild = (b: unknown): b is SlotBuild => {
+  const o = b as SlotBuild | undefined;
+  return !!o && !!o.spec && !!o.cal && o.spec.v === BUILD_SPEC_VERSION && Array.isArray(o.cal.boostFull);
+};
 
 interface GarageData {
   slots: Slot[];
@@ -31,7 +39,7 @@ export class GarageStore {
 
   async load(): Promise<void> {
     const d = await loadSetting<GarageData>(KEY);
-    if (d && Array.isArray(d.slots)) this.data = { slots: d.slots.filter((s) => presetById(s.baseId)), last: d.last, seeded: d.seeded ?? [] };
+    if (d && Array.isArray(d.slots)) this.data = { slots: d.slots.filter((s) => (s.baseId === CUSTOM_BASE_ID ? validBuild(s.build) : presetById(s.baseId))), last: d.last, seeded: d.seeded ?? [] };
     let changed = !d;
     for (const p of PRESETS) {
       if (this.data.seeded.includes(p.id)) continue;
@@ -87,17 +95,52 @@ export class GarageStore {
     return slot;
   }
 
+  /** new slot with a Builder engine (factory state) */
+  async createBuilt(build: SlotBuild, name: string): Promise<Slot> {
+    if (this.data.slots.length >= MAX_SLOTS) throw new Error(`Maximal ${MAX_SLOTS} Slots.`);
+    const slot: Slot = {
+      id: `custom-${Date.now().toString(36)}${Math.floor(Math.random() * 1e4).toString(36)}`,
+      name: this.uniqueName(name.trim().slice(0, 32) || 'Eigenbau'),
+      baseId: CUSTOM_BASE_ID,
+      createdAt: Date.now(),
+      lastUsedAt: 0,
+      build: structuredClone(build),
+    };
+    this.data.slots.push(slot);
+    await this.save();
+    return slot;
+  }
+
+  /**
+   * Rebuild a Builder slot in place ("Überschreiben"): new engine data, the maps and the damage
+   * start from the new series map, the parts are new – operating hours and km stay.
+   */
+  async rebuild(id: string, build: SlotBuild): Promise<void> {
+    const s = this.get(id);
+    if (!s || s.baseId !== CUSTOM_BASE_ID) throw new Error('Nur Eigenbauten können umgebaut werden.');
+    s.build = structuredClone(build);
+    await this.save();
+    const state = await loadSetting<{ parts?: unknown; oil?: unknown }>('state:' + id);
+    await deleteSetting('maps:' + id);
+    await deleteSetting('damage:' + id);
+    if (state && typeof state === 'object') {
+      // new parts: wear back to zero, counters stay
+      delete state.parts;
+      await saveSetting('state:' + id, state);
+    }
+  }
+
   /** copy of a slot: same engine, maps, condition and counters (logs and dyno runs stay with the original) */
   async duplicate(id: string): Promise<Slot> {
     const src = this.get(id);
     if (!src) throw new Error('Slot nicht gefunden.');
-    const slot = await this.create(src.baseId, src.name);
+    const slot = src.build ? await this.createBuilt(src.build, src.name) : await this.create(src.baseId, src.name);
     await writeSlotData(slot.id, await readSlotData(src.id));
     return slot;
   }
 
   async importSlot(x: SlotExport): Promise<Slot> {
-    const slot = await this.create(x.baseId, x.name);
+    const slot = x.build ? await this.createBuilt(x.build, x.name) : await this.create(x.baseId, x.name);
     await writeSlotData(slot.id, x.data);
     return slot;
   }
@@ -105,7 +148,9 @@ export class GarageStore {
   async exportSlot(id: string): Promise<SlotExport> {
     const s = this.get(id);
     if (!s) throw new Error('Slot nicht gefunden.');
-    return { format: 'engine-lab-slot', schema: 1, baseId: s.baseId, name: s.name, data: await readSlotData(id) };
+    const out: SlotExport = { format: 'engine-lab-slot', schema: 1, baseId: s.baseId, name: s.name, data: await readSlotData(id) };
+    if (s.build) out.build = structuredClone(s.build);
+    return out;
   }
 
   rename(id: string, name: string): Promise<void> {
@@ -147,6 +192,8 @@ export interface SlotExport {
   baseId: string;
   name: string;
   data: SlotData;
+  /** Builder engines: the BuildSpec travels with the export */
+  build?: SlotBuild;
 }
 
 const FIELD: Record<(typeof SLOT_KEYS)[number], keyof SlotData> = {
@@ -189,8 +236,12 @@ export function validateSlotImport(raw: unknown): SlotExport {
   const o = raw as Partial<SlotExport>;
   if (o.format !== 'engine-lab-slot') throw new Error('Das ist kein Engine-Lab-Motor.');
   if (o.schema !== 1) throw new Error(`Version ${String(o.schema)} wird nicht unterstützt.`);
-  if (typeof o.baseId !== 'string' || !presetById(o.baseId)) throw new Error(`Unbekannter Motor "${String(o.baseId)}".`);
+  const custom = o.baseId === CUSTOM_BASE_ID;
+  if (custom && !validBuild(o.build)) throw new Error('Die Bauanleitung des Eigenbaus fehlt oder ist kaputt.');
+  if (typeof o.baseId !== 'string' || (!custom && !presetById(o.baseId))) throw new Error(`Unbekannter Motor "${String(o.baseId)}".`);
   if (!o.data || typeof o.data !== 'object') throw new Error('Daten fehlen.');
-  const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 32) : presetById(o.baseId)!.displayName;
-  return { format: 'engine-lab-slot', schema: 1, baseId: o.baseId, name, data: o.data };
+  const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 32) : custom ? o.build!.spec.name : presetById(o.baseId)!.displayName;
+  const out: SlotExport = { format: 'engine-lab-slot', schema: 1, baseId: o.baseId, name, data: o.data };
+  if (custom) out.build = o.build;
+  return out;
 }

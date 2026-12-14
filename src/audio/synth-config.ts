@@ -1,3 +1,4 @@
+import { tdcOffsets } from '../data/engines/firing';
 import type { EngineDefinition } from '../data/engines/types';
 import type { SynthEngineConfig } from './dsp/engine-synth';
 
@@ -7,9 +8,7 @@ function meshTeethOf(gears: readonly number[]): number[] {
 }
 
 export function synthConfigFor(def: EngineDefinition): SynthEngineConfig {
-  const spacing = 720 / def.cylinders;
-  const offsets: number[] = [];
-  for (let c = 1; c <= def.cylinders; c++) offsets.push(def.firingOrder.indexOf(c) * spacing);
+  const offsets = tdcOffsets(def);
   const banks = def.banks && def.banks.length > 1 ? def.banks : null;
   const bankOf: number[] = [];
   for (let c = 1; c <= def.cylinders; c++) bankOf.push(banks ? Math.max(0, banks.findIndex((b) => b.includes(c))) : 0);

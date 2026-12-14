@@ -1,3 +1,4 @@
+import type { SlotBuild } from '../data/engines/builder/spec';
 import type { CorrectionNorm } from '../sim/correction';
 import { channelsFor, type LogChannel } from '../sim/log-channels';
 import { LogBuffer } from './log-buffer';
@@ -103,12 +104,16 @@ export class AppController {
   private lastMapName = '';
   testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true, shiftMode: 'auto', ron: 98 };
 
-  constructor(def: EngineDefinition) {
+  /** Builder engine of this slot (null for presets) */
+  readonly build: SlotBuild | null;
+
+  constructor(def: EngineDefinition, build: SlotBuild | null = null) {
     this.def = def;
+    this.build = build;
     this.audio = new AudioEngine(def, def.sound);
     this.worker = new SimWorker();
     // must be the first message: the worker builds the engine from it
-    this.send({ type: 'init', baseId: def.baseId ?? def.id, slotId: def.id, name: def.displayName });
+    this.send({ type: 'init', baseId: def.baseId ?? def.id, slotId: def.id, name: def.displayName, build });
     this.maps = new MapManager(def, (m) => this.send(m));
     this.logChannels = channelsFor(def);
     this.log = new LogBuffer(this.logChannels.length);

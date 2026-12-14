@@ -1,3 +1,4 @@
+import type { SlotBuild } from '../data/engines/builder/spec';
 import type { LogBlock } from '../sim/log-recorder';
 import type { DynoRun } from '../sim/pull-recorder';
 import type { DamageEvent } from '../sim/damage';
@@ -7,7 +8,7 @@ import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
 
 export type MainToWorker =
-  | { type: 'init'; baseId: string; slotId: string; name: string }
+  | { type: 'init'; baseId: string; slotId: string; name: string; build?: SlotBuild | null }
   | { type: 'engineState'; hours: number; km: number; parts: Record<string, { wear: number }> }
   | { type: 'audioPort'; port: MessagePort }
   | { type: 'key'; on: boolean }

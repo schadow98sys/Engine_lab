@@ -1,6 +1,9 @@
 import type { EngineDefinition } from '../../data/engines/types';
 import type { TableSpec } from './types';
 
+/** boost tables only exist with a charger (Builder: naturally aspirated engines have none) */
+const charged = (d: EngineDefinition): boolean => d.aspiration !== 'na';
+
 const isPd = (d: EngineDefinition): boolean => d.injection.system === 'pumpe-duese';
 const isCr = (d: EngineDefinition): boolean => d.injection.system === 'common-rail-solenoid' || d.injection.system === 'common-rail-piezo';
 const hasPilot = (d: EngineDefinition): boolean => d.injection.pilotMg > 0;
@@ -70,6 +73,7 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     help: 'Ziel-Ladedruck (absolut, 1,0 = Umgebungsdruck). Der VTG-Regler versucht diesen Druck zu erreichen. Mehr Druck = mehr Luft = mehr Menge möglich ohne Rauch, aber mehr Abgasgegendruck.',
     tiles: ['rpm', 'mg', 'boost', 'vtg', 'lambda', 'egt', 'air', 'pmax'],
     quickTuneNone: 'Kein Messziel: der Ladedruck ist deine Entscheidung.',
+    when: charged,
   },
   {
     id: 'boost.vtg', group: 'BOOST', title: 'VTG-Vorsteuerung', unit: '% zu', decimals: 0, step: 1, min: 0, max: 100,
@@ -78,6 +82,7 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     tiles: ['rpm', 'mg', 'vtg', 'boost', 'lambda', 'egt', 'air', 'soi'],
     quickTune: 'vtg-actual',
     learn: true,
+    when: charged,
   },
   {
     id: 'boost.limit', group: 'BOOST', title: 'Ladedruck-Begrenzung', unit: 'bar abs', decimals: 2, step: 0.05, min: 1.2, max: 3.4,
@@ -85,6 +90,7 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     help: 'Schutzgrenze: liegt der Ladedruck länger als 0,5 s darüber, nimmt das Steuergerät Menge weg und die BOOST-Lampe geht an.',
     tiles: ['rpm', 'boost', 'vtg', 'mg', 'lambda', 'egt', 'air', 'pmax'],
     quickTuneNone: 'Kein Messziel: das ist eine Schutzgrenze.',
+    when: charged,
   },
   {
     id: 'boost.register', group: 'BOOST', title: 'Register-Umschaltung', unit: '%', decimals: 0, step: 5, min: 0, max: 100,

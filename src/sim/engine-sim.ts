@@ -1,4 +1,5 @@
 import type { EngineDefinition } from '../data/engines/types';
+import { tdcOffsets } from '../data/engines/firing';
 import { AFR_STOICH_PETROL, AMB, LHV_DIESEL, LHV_PETROL, PS_PER_W, R_AIR } from './constants';
 import { Dyno, type DynoMode } from './dyno';
 import { DieselEcu } from './ecu/diesel-ecu';
@@ -286,13 +287,12 @@ export class EngineSim {
     this.geo = new CrankGeometry(def);
     this.rng = mulberry32(seed);
     const n = def.cylinders;
-    const spacing = 720 / n;
+    const tdc = tdcOffsets(def);
     // fixed injector tolerances, ±1.5 %, deterministic per engine
     const trims = def.injection.cylinderTrims ?? [1.02, 0.985, 1.015, 0.98, 1.0, 1.0, 1.0, 1.0];
     this.cylinders = [];
     for (let c = 1; c <= n; c++) {
-      const order = def.firingOrder.indexOf(c);
-      this.cylinders.push(new Cylinder(def, this.geo, c - 1, order * spacing, trims[(c - 1) % trims.length]));
+      this.cylinders.push(new Cylinder(def, this.geo, c - 1, tdc[c - 1], trims[(c - 1) % trims.length]));
     }
     this.petrolEcu = def.fuel === 'petrol' ? new PetrolEcu(def) : null;
     this.ecu = this.petrolEcu ?? new DieselEcu(def);
@@ -709,10 +709,11 @@ export class EngineSim {
     };
     raise('EGT', lvl(piston));
     raise('PRESS', lvl(rod));
-    raise('PRESS', lvl(D.load[2 * n + 2]));
+    raise('PRESS', lvl(D.load[D.iGasket]));
     raise('HOT', lvl(D.load[2 * n]));
-    raise('LIMIT', lvl(D.load[2 * n + 1]));
-    raise('BOOST', lvl(D.load[2 * n + 2]));
+    if (D.iTurbo >= 0) raise('LIMIT', lvl(D.load[D.iTurbo]));
+    if (D.iValves >= 0) raise('LIMIT', lvl(D.load[D.iValves]));
+    raise('BOOST', lvl(D.load[D.iGasket]));
   }
 
   /** "Reparieren" */

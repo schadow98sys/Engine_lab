@@ -1,3 +1,5 @@
+import { buildEngine } from './builder/generate';
+import type { SlotBuild } from './builder/spec';
 import { AUDI_25_TDI_V6 } from './audi-25-tdi-v6';
 import { AUDI_30_TDI_V6 } from './audi-30-tdi-v6';
 import { AUDI_40_TDI_V8 } from './audi-40-tdi-v8';
@@ -24,7 +26,15 @@ export function presetById(id: string): EngineDefinition | undefined {
  * logs, damage and engine state) and the slot's name. The first slot of a preset keeps the preset
  * id, so data saved before the garage existed (Phase 1–3) belongs to it without migration.
  */
-export function defForSlot(baseId: string, slotId: string, name: string): EngineDefinition {
+export function defForSlot(baseId: string, slotId: string, name: string, build?: SlotBuild | null): EngineDefinition {
+  if (build) {
+    // Builder engine: generated from its BuildSpec + test-run calibration (baseId = own slot id)
+    const d = buildEngine(build.spec, slotId, build.cal);
+    return { ...d, displayName: name || d.displayName };
+  }
   const p = presetById(baseId) ?? presetById(DEFAULT_PRESET_ID)!;
   return { ...p, id: slotId, baseId: p.id, displayName: name || p.displayName };
 }
+
+/** garage slots of Builder engines use this baseId */
+export const CUSTOM_BASE_ID = 'custom';

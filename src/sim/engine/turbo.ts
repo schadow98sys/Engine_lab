@@ -18,6 +18,8 @@ export class TurboSystem {
   private readonly eDef: EngineDefinition['eBooster'] | null;
   private readonly flowRef: number;
   private readonly pemLimitPa: number;
+  /** naturally aspirated (Builder): air filter + intake losses only, exhaust back-pressure from the pipes */
+  private readonly na: boolean;
   /** shaft kinetic energy (J) */
   private energy = 0;
   private energy2 = 0;
@@ -75,6 +77,7 @@ export class TurboSystem {
     this.eDef = def.eBooster ?? null;
     this.flowRef = def.turbo.flowRef ?? 0.13;
     this.pemLimitPa = (def.turbo.pemLimitBar ?? 3.0) * 1e5;
+    this.na = def.aspiration === 'na';
     const ps = def.petrol;
     this.thr = ps ? { areaMax: (Math.PI / 4) * ps.throttleDiameter * ps.throttleDiameter, volume: ps.manifoldVolume, bov: ps.bov } : null;
   }
@@ -116,6 +119,10 @@ export class TurboSystem {
     this.massFlowAir = mAir;
 
     // --- electric compressor (series, before the turbos; bypass valve open when off) ---
+    if (this.na) {
+      this.stepNa(dt, mAir, mFuel, tExhIn, tAmbient);
+      return;
+    }
     let prE = 1;
     let tIn = tAmbient;
     const e = this.eDef;
@@ -286,5 +293,45 @@ export class TurboSystem {
     if (pemExcess > 0) vtg += pemExcess * 1.5;
     if (pCtl > this.boostTargetPa + 0.25e5) vtg = 1;
     this.vtg += (clamp01(vtg) - this.vtg) * Math.min(1, dt / 0.08);
+  }
+
+  /** naturally aspirated: no shaft, no boost control; same throttle/manifold model as the turbo petrol */
+  private stepNa(dt: number, mAir: number, mFuel: number, tExhIn: number, tAmbient: number): void {
+    const fr = this.flowRef;
+    this.compressorPr = 1;
+    this.compressorPower = 0;
+    this.turbinePower = 0;
+    this.rpm = 0;
+    this.vtg = 1;
+    this.boostTargetPa = AMB.p;
+    // air filter + intake tract: ~25 mbar at the nominal flow
+    const pIn = AMB.p - 0.025e5 * Math.min(2, (mAir / fr) ** 2);
+    // intake air warms up a little in the manifold
+    this.tIm += (tAmbient + 6 - this.tIm) * Math.min(1, dt / 2.0);
+    const th = this.thr;
+    if (th) {
+      this.pCh = pIn;
+      this.bovOpen = 0;
+      this.bovFlow = 0;
+      const thrOpen = clamp01(this.throttle);
+      const area = th.areaMax * (1 - Math.cos((thrOpen * Math.PI) / 2)) + 2.5e-6;
+      const up = this.pCh >= this.pIm ? this.pCh : this.pIm;
+      const dn = this.pCh >= this.pIm ? this.pIm : this.pCh;
+      const prT = dn / up;
+      const psi = prT < 0.528 ? 0.6847 : Math.sqrt(7 * (Math.pow(prT, 1.4286) - Math.pow(prT, 1.7143)));
+      const mThr = ((0.82 * area * up) / Math.sqrt(R_AIR * this.tIm)) * psi * (this.pCh >= this.pIm ? 1 : -1);
+      this.throttleFlow = mThr;
+      this.pIm += ((R_AIR * this.tIm) / th.volume) * (mThr - mAir) * dt;
+      if (this.pIm < 0.08e5) this.pIm = 0.08e5;
+    } else {
+      this.pIm += (pIn - this.pIm) * Math.min(1, dt / 0.03);
+      this.pCh = this.pIm;
+    }
+    this.massFlowAir = mAir;
+    // exhaust manifold: only the pipes + silencer push back
+    const mExh = mAir + mFuel;
+    this.tEm += (tExhIn - this.tEm) * Math.min(1, dt / 0.05);
+    const pOut = AMB.p + 0.15e5 * Math.min(1.5, (mExh / fr) ** 2);
+    this.pEm += (pOut - this.pEm) * Math.min(1, dt / 0.02);
   }
 }

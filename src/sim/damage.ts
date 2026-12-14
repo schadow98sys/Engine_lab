@@ -9,7 +9,7 @@ import type { EngineDefinition } from '../data/engines/types';
  * Thermal parts (piston) recover slowly while clearly below their limit and not yet damaged;
  * fatigue (rods, turbo, gasket) never recovers – like the real thing.
  */
-export type PartKind = 'piston' | 'rod' | 'bearing' | 'turbo' | 'gasket' | 'gearbox' | 'clutch';
+export type PartKind = 'piston' | 'rod' | 'bearing' | 'turbo' | 'gasket' | 'valves' | 'gearbox' | 'clutch';
 
 export interface PartInfo {
   id: string;
@@ -24,8 +24,11 @@ export function damageParts(def: EngineDefinition): PartInfo[] {
   for (let c = 0; c < def.cylinders; c++) out.push({ id: `piston_${c + 1}`, kind: 'piston', cyl: c, label: `Kolben Zyl. ${c + 1}` });
   for (let c = 0; c < def.cylinders; c++) out.push({ id: `rod_${c + 1}`, kind: 'rod', cyl: c, label: `Pleuel Zyl. ${c + 1}` });
   out.push({ id: 'bearing', kind: 'bearing', cyl: -1, label: 'Pleuellager' });
-  out.push({ id: 'turbo', kind: 'turbo', cyl: -1, label: 'Turbolader' });
+  // naturally aspirated Builder engines have no charger
+  if (def.aspiration !== 'na') out.push({ id: 'turbo', kind: 'turbo', cyl: -1, label: 'Turbolader' });
   out.push({ id: 'gasket', kind: 'gasket', cyl: -1, label: 'Zylinderkopfdichtung' });
+  // valve float only for engines with a known float speed (Builder: from cam lift and springs)
+  if (def.damage.limits?.valveFloatRpm) out.push({ id: 'valves', kind: 'valves', cyl: -1, label: 'Ventiltrieb' });
   if (def.drivetrain) {
     out.push({ id: 'gearbox', kind: 'gearbox', cyl: -1, label: 'Getriebe' });
     out.push({ id: 'clutch', kind: 'clutch', cyl: -1, label: 'Kupplung' });
@@ -118,6 +121,9 @@ export const LIMITS = {
   knockOnset: 0.08,
   knockRate: 0.9,
   knockHeatC: 500,
+  /** over-revving (Builder engines set these; presets: never reached) */
+  rodMaxRpm: Infinity,
+  valveFloatRpm: Infinity,
 };
 
 /** effects for the physics / audio, derived from the stages (read by EngineSim each step) */
@@ -182,7 +188,10 @@ export class DamageModel {
   private readonly heatFactor: readonly number[];
   /** limits of this engine (LIMITS + engine-specific strength) */
   readonly L: typeof LIMITS;
-  /** drivetrain part indices (-1 = none) */
+  /** part indices (-1 = none) */
+  readonly iTurbo: number;
+  readonly iGasket: number;
+  readonly iValves: number;
   readonly iGearbox: number;
   readonly iClutch: number;
   /** last gearbox abuse (reason text + gear) for the report */
@@ -193,6 +202,9 @@ export class DamageModel {
   constructor(def: EngineDefinition) {
     this.parts = damageParts(def);
     this.n = def.cylinders;
+    this.iTurbo = this.parts.findIndex((p) => p.kind === 'turbo');
+    this.iGasket = this.parts.findIndex((p) => p.kind === 'gasket');
+    this.iValves = this.parts.findIndex((p) => p.kind === 'valves');
     this.iGearbox = this.parts.findIndex((p) => p.kind === 'gearbox');
     this.iClutch = this.parts.findIndex((p) => p.kind === 'clutch');
     const np = this.parts.length;
@@ -327,6 +339,12 @@ export class DamageModel {
         this.load[i] = 1; // buckled at once
         this.note(i, p, x);
       }
+      // over-revving: the inertia force stretches the rod (big end bolts, small end) – all rods alike
+      if (x.running && x.rpm > L.rodMaxRpm) {
+        const so = (x.rpm - L.rodMaxRpm) / (0.08 * L.rodMaxRpm);
+        this.load[i] += ((so * so) / 8) * dt;
+        this.note(i, p, x);
+      }
       // a bent rod is weaker: it breaks when loaded again
       if (this.stage[i] >= 1 && p > L.rodBreakBentBar) {
         this.load[i] += 0.5 * dt;
@@ -347,8 +365,8 @@ export class DamageModel {
     }
 
     // --- turbo: overspeed fatigue, burst, hot turbine ---
-    {
-      const i = 2 * n + 1;
+    if (this.iTurbo >= 0) {
+      const i = this.iTurbo;
       const rel = x.turboRpm / x.turboMaxRpm;
       let r = 0;
       if (rel > L.turboFatigueRel) {
@@ -366,9 +384,17 @@ export class DamageModel {
       }
     }
 
+    // --- valve train: valves float above the spring limit and hit the pistons ---
+    if (this.iValves >= 0 && x.rpm > L.valveFloatRpm) {
+      const i = this.iValves;
+      const sv = (x.rpm - L.valveFloatRpm) / (0.05 * L.valveFloatRpm);
+      this.load[i] += ((0.15 + sv * sv) / 4) * dt;
+      this.note(i, x.rpm, x);
+    }
+
     // --- head gasket: peak pressure, boost, overheating ---
     {
-      const i = 2 * n + 2;
+      const i = this.iGasket;
       let pm = 0;
       for (let c = 0; c < n; c++) pm = Math.max(pm, x.running ? x.pMax[c] : 0);
       let r = 0;
@@ -437,7 +463,9 @@ export class DamageModel {
       case 'rod':
         fatal = stage === 2;
         title = stage === 1 ? `${p.label} verbogen` : `${p.label} gebrochen – Motor aus`;
-        reason = `Spitzendruck bis ${w.value.toFixed(0)} bar (Dauerfestigkeit ${this.L.rodFatigueBar}, Knickgrenze ${this.L.rodBendBar} bar) – das ist „zu viel Drehmoment“: ${w.torque.toFixed(0)} Nm ${at}.`;
+        reason = w.rpm > this.L.rodMaxRpm
+          ? `Überdreht: ${w.rpm.toFixed(0)} rpm, das Pleuel hält nur ~${this.L.rodMaxRpm.toFixed(0)} rpm aus (Massenkräfte reißen am Pleuelauge und an den Lagerschrauben).`
+          : `Spitzendruck bis ${w.value.toFixed(0)} bar (Dauerfestigkeit ${this.L.rodFatigueBar}, Knickgrenze ${this.L.rodBendBar} bar) – das ist „zu viel Drehmoment“: ${w.torque.toFixed(0)} Nm ${at}.`;
         break;
       case 'bearing':
         fatal = stage === 2;
@@ -449,6 +477,11 @@ export class DamageModel {
         reason = w.value > 100
           ? `Wellendrehzahl bis ${w.value.toFixed(0)} % der Nenndrehzahl (Ladedruck ${w.boost.toFixed(2)} bar abs), ${t.toFixed(0)} s überdreht. Abgastemperatur ${w.egt.toFixed(0)} °C.`
           : `Abgastemperatur bis ${w.egt.toFixed(0)} °C vor der Turbine (Grenze ${this.L.turboHotC} °C), ${t.toFixed(0)} s darüber.`;
+        break;
+      case 'valves':
+        fatal = stage === 2;
+        title = stage === 1 ? 'Ventil verbogen (Ventil hat den Kolben geküsst)' : 'Ventil abgerissen – Motor aus';
+        reason = `Drehzahl bis ${w.value.toFixed(0)} rpm, die Ventilfedern schaffen nur ~${this.L.valveFloatRpm.toFixed(0)} rpm: Die Ventile flattern, schließen nicht mehr rechtzeitig und schlagen auf den Kolben (${t.toFixed(1)} s überdreht).`;
         break;
       case 'gearbox': {
         const g = this.gearboxGear;
@@ -505,12 +538,12 @@ export class DamageModel {
     let kc = 0;
     for (let c = 1; c < n; c++) if (this.load[n + c] > this.load[n + kc]) kc = c;
     fx.knockCyl = kc;
-    const st = this.stage[2 * n + 1];
+    const st = this.iTurbo >= 0 ? this.stage[this.iTurbo] : 0;
     fx.turboEff = st === 1 ? 0.78 : st === 2 ? 0.12 : 1;
     fx.turboFriction = st === 1 ? 6 : st === 2 ? 40 : 1;
     fx.turboGrind = st === 1 ? 0.5 : st === 2 ? 1 : 0;
     if (st >= 1) fx.oilSmoke += st === 1 ? 0.25 : 0.6;
-    const sg = this.stage[2 * n + 2];
+    const sg = this.stage[this.iGasket];
     // gasket leaks next to the hottest cylinder (highest piston temperature)
     let hc = 0;
     for (let c = 1; c < n; c++) if (this.pistonTemp[c] > this.pistonTemp[hc]) hc = c;
@@ -521,6 +554,14 @@ export class DamageModel {
       fx.coolantHeatW = sg === 1 ? 3000 : 10000;
       fx.waterSmoke = sg === 1 ? 0.35 : 0.9;
     } else fx.coolantHeatW = 0;
+    // valve train: a bent valve leaks in the cylinder that over-revved worst (deterministic: highest piston temp)
+    const sv = this.iValves >= 0 ? this.stage[this.iValves] : 0;
+    if (sv >= 1) {
+      fx.leak[hc] += 0.45;
+      fx.burn[hc] = Math.min(fx.burn[hc], 0.5);
+      fx.knock = Math.max(fx.knock, 0.4);
+    }
+    if (sv === 2) fx.seized = true;
     for (let c = 0; c < n; c++) fx.leak[c] = Math.min(0.92, fx.leak[c]);
     fx.oilSmoke = Math.min(1, fx.oilSmoke);
     // drivetrain

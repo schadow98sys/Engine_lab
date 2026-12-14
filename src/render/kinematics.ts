@@ -1,3 +1,4 @@
+import { tdcOffsets } from '../data/engines/firing';
 import type { EngineDefinition } from '../data/engines/types';
 
 /**
@@ -17,9 +18,7 @@ export class Kinematics {
     this.crankRadius = def.stroke / 2;
     this.conrod = def.conrod;
     this.boreSpacing = def.bore + 0.0085;
-    const spacing = 720 / def.cylinders;
-    this.tdcOffsets = [];
-    for (let c = 1; c <= def.cylinders; c++) this.tdcOffsets.push(def.firingOrder.indexOf(c) * spacing);
+    this.tdcOffsets = tdcOffsets(def);
   }
 
   /** x position of cylinder i (0-based), centred around the origin */
