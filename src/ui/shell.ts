@@ -14,13 +14,13 @@ interface NavDef {
 }
 
 const NAV: NavDef[] = [
-  { id: 'garage', label: 'Garage', icon: ICONS.garage, phase: '4a' },
+  { id: 'garage', label: 'Garage', icon: ICONS.garage },
   { id: 'tune', label: 'Tune', icon: ICONS.tune },
   { id: 'dyno', label: 'Dyno', icon: ICONS.dyno },
   { id: 'logs', label: 'Logs', icon: ICONS.logs },
   { id: 'service', label: 'Service', icon: ICONS.service, phase: '5' },
   { id: 'sound', label: 'Sound Lab', icon: ICONS.sound, phase: '6' },
-  { id: 'builder', label: 'Builder', icon: ICONS.builder, phase: '4a' },
+  { id: 'builder', label: 'Builder', icon: ICONS.builder, phase: '4a.2' },
   { id: 'learn', label: 'Learn', icon: ICONS.learn, phase: '7' },
   { id: 'career', label: 'Career', icon: ICONS.career, phase: '7' },
   { id: 'settings', label: 'Settings', icon: ICONS.settings },
@@ -71,6 +71,8 @@ export class Shell {
   private readonly lightPopHelp: HTMLElement;
   private popIndex = -1;
   readonly mapMenu: MapMenu;
+  private readonly slotEl: HTMLButtonElement;
+  private readonly slotNum: HTMLElement;
   // --- roller dyno (Phase 3b) ---
   private readonly standBtns = new Map<string, HTMLButtonElement>();
   private readonly dynoCol: HTMLElement;
@@ -129,6 +131,8 @@ export class Shell {
     this.xrayBtn = h('button.pill-btn', { text: 'X-ray', onclick: () => app.toggleXray(), title: 'Motor durchsichtig: Kolben, Kurbelwelle, Ventile' });
     const viewBtn = h('button.pill-btn', { text: 'View', onclick: () => app.nextView(), title: 'Kameraposition wechseln' });
     this.mapMenu = new MapMenu(app);
+    this.slotNum = h('span', { text: '1' });
+    this.slotEl = h('button.slot', { title: 'Motor-Slot – tippen für die Garage', onclick: () => app.setScreen('garage') }, h('i'), this.slotNum);
     const head = h('header.head', {},
       h('span.engine-name', { text: app.def.displayName }),
       this.mapMenu.chip,
@@ -136,7 +140,7 @@ export class Shell {
       lights,
       this.lightPop,
       h('span.head-spacer'),
-      h('span.slot', { title: 'Motor-Slot 1 (weitere Slots kommen mit der Garage in Phase 4a)' }, h('i'), '1'),
+      this.slotEl,
       this.runEl,
       this.standSeg(),
       this.xrayBtn,
@@ -342,6 +346,12 @@ export class Shell {
   }
 
   /** per-frame update from the latest snapshot */
+  /** header slot chip: number of the loaded slot in the garage */
+  setSlot(n: number, name: string): void {
+    setText(this.slotNum, String(n));
+    this.slotEl.title = `Slot ${n}: ${name} – tippen für die Garage`;
+  }
+
   update(s: SimSnapshot): void {
     // lights (logic in the worker: src/sim/warnings.ts)
     for (let i = 0; i < this.lightEls.length; i++) {

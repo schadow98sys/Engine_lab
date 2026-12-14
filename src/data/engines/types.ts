@@ -213,6 +213,10 @@ export interface DrivetrainSpec {
   speedLimitKmh?: number;
   /** front-wheel drive (one roller set) or quattro (both axles on rollers) */
   drive?: 'fwd' | 'awd';
+  /** vehicle geometry for the 3D roller dyno (m): wheelbase, track, tyre width */
+  wheelbase?: number;
+  track?: number;
+  tyreWidth?: number;
   /**
    * manual (clutch pedal + shift modes) or automatic (torque converter lock-up acts as the clutch,
    * shifting always like "ohne Kupplung"; a real shift program comes later)

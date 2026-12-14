@@ -49,7 +49,7 @@ export function buildTdiEngine(def: EngineDefinition): THREE.Group {
   // rigid moving parts: merge inside each node (the node itself keeps its name and transform)
   const rigid: THREE.Object3D[] = [];
   root.traverse((o) => {
-    if (o.name === N.crankshaft || o.name === N.camshaft || /^(piston|conrod)_\d+$/.test(o.name)) rigid.push(o);
+    if (o.name === N.crankshaft || /^camshaft(_\d)?$/.test(o.name) || /^(piston|conrod)_\d+$/.test(o.name)) rigid.push(o);
   });
   for (const o of rigid) mergeStatic(o);  return root;
 }
@@ -145,6 +145,17 @@ function buildHead(c: Ctx): void {
   // port flanges (intake −Z, exhaust +Z)
   head.add(mesh(rbox(L - 0.03, 0.05, 0.014, 0.005, 2), m.castAlu, [0, deckY + 0.05, -0.106]));
   head.add(mesh(rbox(L - 0.03, 0.046, 0.014, 0.005, 2), m.castAlu, [0, deckY + 0.046, 0.106]));
+  if (c.def.injection.system.startsWith('common-rail')) {
+    // forged rail on the intake side with one high-pressure line per injector
+    const x0 = k.cylX(0) - 0.05;
+    const x1 = k.cylX(n - 1) + 0.03;
+    head.add(mesh(cylX(0.011, x1 - x0, 20), m.forged, [(x0 + x1) / 2, deckY + 0.125, -0.085]));
+    head.add(mesh(cylX(0.008, 0.03, 12), m.connector, [x0 - 0.012, deckY + 0.125, -0.085]));
+    for (let i = 0; i < n; i++) {
+      const x = k.cylX(i);
+      head.add(mesh(tube([[x, deckY + 0.125, -0.074], [x, deckY + 0.145, -0.05], [x, deckY + 0.14, -0.02]], 0.0032, 40, 8), m.zinc));
+    }
+  }
   // glow plug bosses + PD harness clips on the intake side
   for (let i = 0; i < n; i++) head.add(mesh(cylX(0.008, 0.02, 10), m.copper, [k.cylX(i), deckY + 0.02, -0.112]));
 
@@ -538,6 +549,8 @@ function buildInternals(c: Ctx): void {
   const { m, k, n, deckY, halfLen } = c;
   const bore = c.def.bore;
   const s = k.boreSpacing;
+  const fourV = c.def.valvesPerCylinder >= 4;
+  const cr = c.def.injection.system.startsWith('common-rail');
   const crank = new THREE.Group();
   crank.name = N.crankshaft;
   for (let j = 0; j <= n; j++) crank.add(mesh(cylX(0.027, 0.024, 20), m.steel, [k.cylX(0) - s / 2 + j * s, 0, 0]));
@@ -585,30 +598,64 @@ function buildInternals(c: Ctx): void {
     rod.add(mesh(cylX(0.006, 0.026, 8), m.zinc, [0, -k.conrod - 0.02, -0.022]));
     c.root.add(rod);
 
-    // valves (tulip shape), intake −Z, exhaust +Z
+    // valves (tulip shape), intake −Z, exhaust +Z; 2V: one each, 4V (DOHC): two each side by side
     for (const [kind, z] of [['in', -0.019], ['ex', 0.019]] as const) {
-      const v = new THREE.Group();
-      v.name = kind === 'in' ? N.valveIn(i + 1) : N.valveEx(i + 1);
-      v.position.set(x + (kind === 'in' ? -0.012 : 0.012), deckY + 0.002, z);
-      const head = kind === 'in' ? 0.0155 : 0.0135;
-      v.add(mesh(lathe([[0, 0], [head, 0], [head, 0.0015], [0.005, 0.008], [0.0035, 0.012], [0.0035, 0.1], [0, 0.1]], 20), m.valve));
-      v.add(mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.004, 16), m.steel, [0, 0.092, 0]));
-      c.root.add(v);
+      const offs = fourV ? [-0.0115, 0.0115] : [kind === 'in' ? -0.012 : 0.012];
+      offs.forEach((dx, j) => {
+        const v = new THREE.Group();
+        v.name = kind === 'in' ? N.valveIn(i + 1, j + 1) : N.valveEx(i + 1, j + 1);
+        v.position.set(x + dx, deckY + 0.002, fourV ? z * 1.05 : z);
+        const head = fourV ? (kind === 'in' ? 0.0115 : 0.0102) : kind === 'in' ? 0.0155 : 0.0135;
+        v.add(mesh(lathe([[0, 0], [head, 0], [head, 0.0015], [0.0045, 0.008], [0.003, 0.012], [0.003, 0.1], [0, 0.1]], 20), m.valve));
+        v.add(mesh(new THREE.CylinderGeometry(head * 0.62, head * 0.62, 0.004, 16), m.steel, [0, 0.092, 0]));
+        c.root.add(v);
+      });
     }
-    // PD unit injector between the valves: body, solenoid with connector, rocker
     const inj = new THREE.Group();
     inj.position.set(x, deckY, 0);
-    inj.add(mesh(lathe([[0, 0], [0.004, 0], [0.006, 0.02], [0.011, 0.03], [0.011, 0.085], [0.015, 0.088], [0.015, 0.1], [0, 0.1]], 20), m.injector));
-    inj.add(mesh(rbox(0.026, 0.02, 0.022, 0.004, 2), m.connector, [0, 0.07, -0.02]));
-    inj.add(mesh(rbox(0.012, 0.01, 0.07, 0.003, 2), m.forged, [0, 0.112, 0.015]));
+    if (cr) {
+      // common-rail injector: slim body, solenoid/piezo head with connector, high-pressure inlet
+      inj.add(mesh(lathe([[0, 0], [0.0035, 0], [0.005, 0.02], [0.0085, 0.03], [0.0085, 0.1], [0.011, 0.104], [0.011, 0.13], [0, 0.13]], 20), m.injector));
+      inj.add(mesh(rbox(0.016, 0.014, 0.018, 0.003, 2), m.connector, [0, 0.13, 0.006]));
+      inj.add(mesh(cylX(0.0035, 0.02, 8).rotateY(Math.PI / 2), m.zinc, [0, 0.108, -0.014]));
+    } else {
+      // PD unit injector between the valves: body, solenoid with connector, rocker
+      inj.add(mesh(lathe([[0, 0], [0.004, 0], [0.006, 0.02], [0.011, 0.03], [0.011, 0.085], [0.015, 0.088], [0.015, 0.1], [0, 0.1]], 20), m.injector));
+      inj.add(mesh(rbox(0.026, 0.02, 0.022, 0.004, 2), m.connector, [0, 0.07, -0.02]));
+      inj.add(mesh(rbox(0.012, 0.01, 0.07, 0.003, 2), m.forged, [0, 0.112, 0.015]));
+    }
     c.root.add(inj);
+  }
+  const lobeShape = twoCircleHull([0, 0], 0.017, [0, 0.012], 0.008);
+  const sprocket = lathe([[0.012, -0.012], [0.068, -0.012], [0.07, -0.009], [0.07, 0.009], [0.068, 0.012], [0.012, 0.012]], 48);
+  sprocket.rotateZ(-Math.PI / 2);
+  if (fourV) {
+    // DOHC: intake cam (−Z) and exhaust cam (+Z), two lobes per cylinder, belt sprockets at the front
+    for (const [ci, z, phase] of [[0, -0.024, 0], [1, 0.024, 1.6]] as const) {
+      const cm = new THREE.Group();
+      cm.name = ci === 0 ? N.camshaft : `${N.camshaft}_2`;
+      cm.position.set(0, deckY + 0.108, z);
+      cm.add(mesh(cylX(0.011, n * s + 0.06, 16), m.steel));
+      for (let i = 0; i < n; i++) {
+        for (const off of [-0.0115, 0.0115]) {
+          const geo = new THREE.ExtrudeGeometry(lobeShape, { depth: 0.008, bevelEnabled: false, curveSegments: 16 });
+          geo.scale(1, 0.8, 0.8);
+          geo.rotateY(Math.PI / 2);
+          const lobe = mesh(geo, m.steel, [k.cylX(i) + off - 0.004, 0, 0]);
+          lobe.rotation.x = (-k.tdcOffsets[i] * Math.PI) / 360 + phase;
+          cm.add(lobe);
+        }
+      }
+      cm.add(mesh(sprocket.clone().scale(1, 0.8, 0.8), m.forged, [halfLen + 0.02, 0, 0]));
+      c.root.add(cm);
+    }
+    return;
   }
   // camshaft with egg-shaped lobes (2 valves + 1 PD lobe per cylinder) and sprocket
   const cam = new THREE.Group();
   cam.name = N.camshaft;
   cam.position.set(0, deckY + 0.105, 0);
   cam.add(mesh(cylX(0.013, n * s + 0.06, 16), m.steel));
-  const lobeShape = twoCircleHull([0, 0], 0.017, [0, 0.012], 0.008);
   for (let i = 0; i < n; i++) {
     for (const [off, w] of [[-0.012, 0.01], [0, 0.014], [0.012, 0.01]] as const) {
       const geo = new THREE.ExtrudeGeometry(lobeShape, { depth: w, bevelEnabled: false, curveSegments: 16 });
@@ -618,8 +665,6 @@ function buildInternals(c: Ctx): void {
       cam.add(lobe);
     }
   }
-  const sprocket = lathe([[0.012, -0.012], [0.068, -0.012], [0.07, -0.009], [0.07, 0.009], [0.068, 0.012], [0.012, 0.012]], 48);
-  sprocket.rotateZ(-Math.PI / 2);
   cam.add(mesh(sprocket, m.forged, [halfLen + 0.02, 0, 0]));
   c.root.add(cam);
 }

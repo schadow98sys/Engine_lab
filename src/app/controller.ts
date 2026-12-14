@@ -194,14 +194,19 @@ export class AppController {
   }
 
   /** counters come from the worker; saved every 30 s and when the page is hidden */
-  saveEngineState(): void {
+  saveEngineState(): Promise<void> {
     const st = this.engineState;
     const s = this.snap;
-    if (!st || !s) return;
+    if (!st || !s) return Promise.resolve();
     st.hours = s.hours;
     st.odometerKm = s.odometerKm;
     this.stateSavedAt = performance.now();
-    void saveSetting(this.stateKey, st);
+    return saveSetting(this.stateKey, st);
+  }
+
+  /** save counters + damage right now (before switching the engine) */
+  persistNow(): Promise<void> {
+    return Promise.all([this.saveEngineState(), this.saveDamage()]).then(() => undefined);
   }
 
   private get damageKey(): string {
@@ -217,12 +222,12 @@ export class AppController {
     this.saveDamage();
   }
 
-  private saveDamage(): void {
+  private saveDamage(): Promise<void> {
     const s = this.snap;
-    if (!s || !this.damageLoaded) return;
+    if (!s || !this.damageLoaded) return Promise.resolve();
     this.damageSavedAt = performance.now();
     this.damageSavedPct = s.damageMaxPct;
-    void saveSetting<SavedDamage>(this.damageKey, {
+    return saveSetting<SavedDamage>(this.damageKey, {
       load: s.damageLoad.slice(),
       stage: s.damageStage.slice(),
       failureText: this.failureText,

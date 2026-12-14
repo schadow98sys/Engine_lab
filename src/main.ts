@@ -9,6 +9,7 @@ import { AppController } from './app/controller';
 import { defForSlot } from './data/engines';
 import { GarageStore } from './app/garage';
 import { DynoScreen } from './ui/screens/dyno';
+import { GarageScreen } from './ui/screens/garage';
 import { LogsScreen } from './ui/screens/logs';
 import { SettingsScreen } from './ui/screens/settings';
 import { TuneScreen } from './ui/screens/tune';
@@ -27,8 +28,10 @@ const settings = new SettingsScreen(app);
 const tune = new TuneScreen(app);
 const logs = new LogsScreen(app);
 const damage = new DamagePanel(app);
+const garageScreen = new GarageScreen(app, garage);
+shell.setSlot(garage.slots.indexOf(slot) + 1, slot.name);
 dyno.onCondition = () => damage.showStatus();
-shell.main.append(dyno.root, tune.root, logs.root, settings.root, damage.root);
+shell.main.append(garageScreen.root, dyno.root, tune.root, logs.root, settings.root, damage.root);
 document.getElementById('app')!.append(shell.root);
 
 function syncScreens(): void {
@@ -36,6 +39,7 @@ function syncScreens(): void {
   tune.root.classList.toggle('active', app.screen === 'tune');
   logs.root.classList.toggle('active', app.screen === 'logs');
   settings.root.classList.toggle('active', app.screen === 'settings');
+  garageScreen.root.classList.toggle('active', app.screen === 'garage');
 }
 app.onChange(syncScreens);
 syncScreens();
