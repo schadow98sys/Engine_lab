@@ -563,7 +563,7 @@ export class EngineSynth {
       const firePhase = ((th * nc) / 720) % 1;
       const am = 0.55 + 0.45 * Math.cos(2 * Math.PI * firePhase);
       const airN = air / cfg.flowRef;
-      const intake = this.intakeLp.process(this.intakeBp.process(this.noise.next())) * am * Math.pow(Math.max(0, airN), 0.7) * 0.9;
+      const intake = this.intakeLp.process(this.intakeBp.process(this.noise.next())) * am * Math.pow(Math.max(0, airN), 0.7) * 0.4; // Florian 14.12.: was 0.9, too loud
 
       const nRel = trpm / cfg.turboRefRpm;
       const jitter = this.whistleJitter.process(this.noise2.next()) * 0.004;
@@ -601,7 +601,7 @@ export class EngineSynth {
       }
       const wn = this.noise.next();
       const whoosh = (this.whooshBp1.process(wn) + 0.6 * this.whooshBp2.process(wn)) *
-        (0.35 * Math.max(0, airN) * (0.3 + boost) + 0.25 * boost * Math.max(0, 1 - load)) * 0.8;
+        (0.35 * Math.max(0, airN) * (0.3 + boost) + 0.25 * boost * Math.max(0, 1 - load)) * 0.6; // air rush part of the intake sound, was 0.8
 
       // --- damage ---
       let dmg = 0;
