@@ -1,6 +1,6 @@
 # Plan Builder: eigene Motoren (Diesel + Benziner)
 
-Status: **Entwurf, wartet auf OK von Florian** (Rückfragen §11).
+Status: **OK von Florian 2026-12-14** (Antworten §12). Umsetzung zuerst B.1.
 
 Ziel: Im Nav-Punkt **Builder** baust du dir einen eigenen Motor, Schritt für Schritt: Grundmotor, Kopf, Einspritzung, Aufladung, Innereien, Getriebe und Auto. Daraus entsteht ein vollwertiger Motor wie die 10 Vorlagen. Er läuft in derselben Simulation, hat eigene Kennfelder (Tune), eigenen Sound, ein 3D-Modell, Schadensgrenzen und landet als Slot in der Garage. Jede Änderung wirkt auf Physik **und** Sound.
 
@@ -162,3 +162,17 @@ Wie bei 4a und 4b schlage ich zwei Teile vor (Frage 1):
 7. **Grenzen:** Alles bauen lassen, was die Simulation rechnen kann (nur Rot blockt), und der Rest geht halt kaputt? Oder strenger (z. B. kein Bauen bei gelben Warnungen ohne extra Bestätigung)?
 8. **Aus Vorlage starten:** Soll man eine der 10 Vorlagen in den Builder laden und verändern können (mein Vorschlag: ja)?
 9. **Hörproben:** Wieder WAV-Dateien von 2–3 Eigenbauten in den Projektdateien?
+
+---
+
+## 12. Antworten Florian (2026-12-14)
+
+1. Ja, geteilt in **B.1** (Generator + Builder + Grundabstimmung + Garage) und **B.2** (Feinschliff Ansaugung/Abgas).
+2. Ja, jetzt nur Reihe (2–6) und V (6–12); Boxer, VR, W, Einzylinder, Wankel mit 4c.
+3. Nein, nichts davon früher: Kompressor und E85/Methanol bleiben in B.2, Vergaser ganz hinten.
+4. Ja, automatischer Prüflauf nach dem Bauen.
+5. Ja, Umbau = neuer Slot als Standard, Überschreiben mit Warnung (neue Maps, Zustand neu, km/Stunden bleiben).
+6. Ja, Turbo-Baukasten mit echten Größen.
+7. Nein, nicht strenger: nur Rot blockt, Gelb darf gebaut werden.
+8. Ja, aus Vorlage starten.
+9. Nein, keine WAV-Hörproben.
