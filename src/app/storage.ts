@@ -60,3 +60,22 @@ export async function deleteRecord(store: RecordStore, id: string): Promise<void
     // ignore
   }
 }
+
+export async function deleteSetting(key: string): Promise<void> {
+  try {
+    await (await db()).delete('settings', key);
+  } catch {
+    // ignore
+  }
+}
+
+/** delete every log/run record of one engine slot */
+export async function deleteRecordsOf(store: RecordStore, engineId: string): Promise<void> {
+  try {
+    const d = await db();
+    const all = (await d.getAll(store)) as { id: string; engineId: string }[];
+    for (const r of all) if (r.engineId === engineId) await d.delete(store, r.id);
+  } catch {
+    // ignore
+  }
+}

@@ -39,6 +39,13 @@ const VIEWS: { pos: [number, number, number]; target: [number, number, number] }
   { pos: [0.85, 1.6, 0.7], target: [-0.2, 0.0, 0] },
 ];
 
+/** roller mode with a longitudinal AWD drivetrain: the car is ~4 m long, so pull the camera back */
+const VIEWS_AWD: typeof VIEWS = [
+  { pos: [1.9, 1.35, 2.9], target: [-1.1, -0.05, 0.0] },
+  { pos: [-1.3, 0.55, 3.6], target: [-1.3, -0.05, 0] },
+  { pos: [0.9, 3.2, 1.6], target: [-1.2, -0.1, 0] },
+];
+
 const FLOOR_Y = -0.42;
 
 function contactShadowTexture(): THREE.CanvasTexture {
@@ -79,6 +86,8 @@ export class DynoScene {
   private width = 1;
   private height = 1;
   private viewTween = 0;
+  private viewIndex = 0;
+  private readonly awd: boolean;
   private readonly tweenFrom = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private readonly tweenTo = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private shadowsDirty = true;
@@ -145,18 +154,20 @@ export class DynoScene {
     mergeStatic(this.shaft);
     mergeStatic(this.absorber, (o) => o === this.shaft);
     this.scene.add(this.absorber);
-    this.rollerRig = def.drivetrain ? new RollerRig(def.drivetrain, FLOOR_Y) : null;
-    if (this.rollerRig) {
-      this.rollerRig.object.visible = false;
-      this.scene.add(this.rollerRig.object);
-    }
     const parts = damageParts(def);
     this.iGearbox = parts.findIndex((p) => p.kind === 'gearbox');
     this.iClutch = parts.findIndex((p) => p.kind === 'clutch');
     mergeStatic(this.scene, (o) => o === this.absorber || o === this.rollerRig?.object);
     this.engine = new RiggedEngineVisual(buildProceduralEngine(def), def);
     this.scene.add(this.engine.object);
-    this.smoke = new Smoke(EXHAUST_OUT, new THREE.Vector3(-0.3, 0.35, -0.18));
+    this.awd = def.drivetrain?.drive === 'awd';
+    this.rollerRig = def.drivetrain ? new RollerRig(def.drivetrain, FLOOR_Y, this.engine.flywheelX) : null;
+    if (this.rollerRig) {
+      this.rollerRig.object.visible = false;
+      this.scene.add(this.rollerRig.object);
+    }
+    const eo = this.engine.object.getObjectByName('exhaust_out');
+    this.smoke = new Smoke(eo ? eo.getWorldPosition(new THREE.Vector3()) : EXHAUST_OUT, new THREE.Vector3(-0.3, 0.35, -0.18));
     this.placeBreather();
     this.scene.add(this.smoke.object);
 
@@ -347,7 +358,9 @@ export class DynoScene {
   }
 
   setView(i: number, immediate = false): void {
-    const v = VIEWS[i % VIEWS.length];
+    this.viewIndex = i;
+    const set = this.lastRoller && this.awd ? VIEWS_AWD : VIEWS;
+    const v = set[i % set.length];
     this.tweenTo.pos.set(...v.pos);
     this.tweenTo.target.set(...v.target);
     if (immediate) {
@@ -408,6 +421,7 @@ export class DynoScene {
       this.absorber.visible = !roller;
       if (rig) rig.object.visible = roller;
       this.shadowsDirty = true;
+      if (this.awd) this.setView(this.viewIndex);
     }
     if (rig && roller) {
       rig.update(dt, st.wheelOmega);

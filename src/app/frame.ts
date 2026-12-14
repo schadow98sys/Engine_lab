@@ -1,5 +1,5 @@
 import type { EngineSim, SimSnapshot } from '../sim/engine-sim';
-import { AF } from './protocol';
+import { AF, AF_MAX_CYL } from './protocol';
 
 /** Fill the fixed-layout audio frame from the simulation (no allocation). */
 export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void {
@@ -25,6 +25,9 @@ export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void
   f[AF.HISS] = fx.hiss;
   f[AF.HISS_CYL] = fx.hissCyl;
   f[AF.FAIL] = sim.damage.failCount;
+  f[AF.TURBO2_RPM] = sim.turbo.rpm2;
+  f[AF.EBOOST_RPM] = sim.turbo.eRpm;
+  f[AF.EBOOST_POWER] = sim.turbo.ePowerRel;
   const dr = sim.drive;
   if (dr && s.stand === 'roller') {
     f[AF.DT_ON] = 1;
@@ -45,7 +48,8 @@ export function fillFrame(f: Float32Array, sim: EngineSim, s: SimSnapshot): void
     f[AF.WHINE_DMG] = 0;
     if (dr) f[AF.GRIND] = dr.ev.grindCount;
   }
-  for (let i = 0; i < 4; i++) {
+  const nc = Math.min(AF_MAX_CYL, s.combRate.length);
+  for (let i = 0; i < nc; i++) {
     f[AF.COMB_RATE + i] = s.combRate[i] ?? 0;
     f[AF.PEVO + i] = s.pEvo[i] ?? 1;
     f[AF.MISFIRE + i] = s.misfire[i] ?? 0;

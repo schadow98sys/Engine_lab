@@ -87,6 +87,8 @@ export interface SoiSearchResult {
  * (MBT: der späteste Wert, der höchstens 0,5 % unter dem besten Drehmoment liegt).
  */
 export class SoiSearch {
+  /** engine-specific limits (default: 1.9 TDI) */
+  limits = SOI_LIMITS;
   progress = -1;
   result: SoiSearchResult | null = null;
   private step = 0;
@@ -149,7 +151,7 @@ export class SoiSearch {
       const a = this.acc;
       const n = Math.max(1, a.n);
       const pt = { offset: SOI_OFFSETS[this.step], torque: a.torque / n, pMax: a.pMax / n, rate: a.rate / n, egt: a.egt / n, allowed: true };
-      pt.allowed = pt.pMax <= SOI_LIMITS.pMaxBar && pt.rate <= SOI_LIMITS.rateBarPerDeg && pt.egt <= SOI_LIMITS.egtC;
+      pt.allowed = pt.pMax <= this.limits.pMaxBar && pt.rate <= this.limits.rateBarPerDeg && pt.egt <= this.limits.egtC;
       this.points.push(pt);
       this.step++;
       this.t = 0;

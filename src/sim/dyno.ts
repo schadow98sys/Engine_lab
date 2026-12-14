@@ -9,7 +9,8 @@ export class Dyno {
   targetRpm = 2000;
   brakeTorque = 0;
   readonly inertia = 0.12;
-  readonly maxTorque = 800;
+  /** absorber limit (Nm); EngineSim sizes it to the engine (≥ 1.6 × rated torque) */
+  maxTorque = 800;
   /** pull state */
   pullActive = false;
   pullRpm = 0;

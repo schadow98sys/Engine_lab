@@ -22,7 +22,7 @@ interface TileView {
 
 const TILE_LABEL: Record<TileId, string> = {
   rpm: 'RPM', boost: 'BOOST', lambda: 'LAMBDA', soi: 'SOI', mg: 'MENGE', egt: 'EGT', vtg: 'VTG', egr: 'AGR',
-  air: 'LUFT', pmax: 'P MAX', duration: 'DAUER', coolant: 'KÜHLM.', pedal: 'PEDAL', pilot: 'PILOT',
+  air: 'LUFT', pmax: 'P MAX', duration: 'DAUER', coolant: 'KÜHLM.', pedal: 'PEDAL', pilot: 'PILOT', rail: 'RAIL', charge: 'LADER 2',
 };
 
 /** quick-tune lambda targets */
@@ -609,6 +609,17 @@ export class TuneScreen {
       case 'coolant':
         val = String(Math.round(s.coolantC));
         unit = '°C';
+        break;
+      case 'rail':
+        val = String(Math.round(s.injPressureBar));
+        unit = 'bar';
+        sub = `Soll ${Math.round(s.railTargetBar)}`;
+        state = s.railTargetBar > 0 && s.injPressureBar < s.railTargetBar - 300 ? 'warn' : '';
+        break;
+      case 'charge':
+        val = this.app.def.turbo2 ? String(Math.round(s.turbo2Rpm / 1000)) : String(Math.round(s.eBoostRpm / 1000));
+        unit = 'k/min';
+        sub = `Reg ${Math.round(s.registerPct)} % · E ${Math.round(s.eBoostPct)} %`;
         break;
       case 'pilot':
         val = s.pilotSepDeg.toFixed(1);

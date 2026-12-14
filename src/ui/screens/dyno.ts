@@ -56,9 +56,11 @@ export class DynoScreen {
 
   constructor(app: AppController) {
     this.app = app;
+    // tacho range follows the engine's full-load governor (amber = governor start, red = end)
+    const gov = app.def.governor;
     this.tacho = new Gauge({
-      size: 104, min: 0, max: 5, major: 1, minor: 0.5, label: (v) => String(v), title: 'RPM x1000',
-      format: (v) => String(Math.round(v * 1000)), amberFrom: 4.35, redFrom: 4.8, valueFontSize: 14,
+      size: 104, min: 0, max: Math.ceil((gov.endRpm + 150) / 1000), major: 1, minor: 0.5, label: (v) => String(v), title: 'RPM x1000',
+      format: (v) => String(Math.round(v * 1000)), amberFrom: gov.startRpm / 1000, redFrom: gov.endRpm / 1000, valueFontSize: 14,
     });
     this.boost = new Gauge({
       size: 80, min: -1, max: 2.5, major: 1, minor: 0.5, label: (v) => String(v), title: 'BOOST bar',

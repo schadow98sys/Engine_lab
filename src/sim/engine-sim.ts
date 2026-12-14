@@ -11,6 +11,7 @@ import { SoiSearch, VtgLearner } from './tools';
 import { WarningLights, type LightReason } from './warnings';
 import { DamageModel, type DamageInputs } from './damage';
 import { Drivetrain, type PullPhase, type RollerMode, type ShiftMode, type Stand } from './drivetrain';
+import { UsageCounter } from './state/engine-state';
 
 export type RunState = 'off' | 'glow' | 'ready' | 'crank' | 'run';
 
@@ -40,6 +41,14 @@ export interface SimSnapshot {
   oilC: number;
   oilPressureBar: number;
   turboRpm: number;
+  /** register twin turbo: second shaft rpm, register valve 0…100 % (0 without) */
+  turbo2Rpm: number;
+  registerPct: number;
+  /** electric compressor rpm and motor power % (0 without) */
+  eBoostRpm: number;
+  eBoostPct: number;
+  /** common rail: rail pressure target (bar), 0 for PD/VP44 */
+  railTargetBar: number;
   vtgPos: number;
   pedal: number;
   pedalEffective: number;
@@ -102,6 +111,9 @@ export interface SimSnapshot {
   waterSmoke: number;
   /** engine stalled (counter, increments on every stall) */
   stallCount: number;
+  /** persistent engine state counters (Phase 4a): operating hours, km on the roller */
+  hours: number;
+  odometerKm: number;
   // --- roller dyno / drivetrain (Phase 3b) ---
   stand: Stand;
   hasDrivetrain: boolean;
@@ -175,6 +187,8 @@ export class EngineSim {
   readonly damage: DamageModel;
   /** clutch + gearbox + roller dyno (only for engines with drivetrain data) */
   readonly drive: Drivetrain | null;
+  /** operating hours (engine running) and km (roller only) for the persistent engine state */
+  readonly usage = new UsageCounter();
   /** engine was running since the last start (for stall detection) */
   private everRan = false;
   stallCount = 0;
@@ -230,7 +244,7 @@ export class EngineSim {
     const n = def.cylinders;
     const spacing = 720 / n;
     // fixed injector tolerances, ±1.5 %, deterministic per engine
-    const trims = [1.02, 0.985, 1.015, 0.98, 1.0, 1.0, 1.0, 1.0];
+    const trims = def.injection.cylinderTrims ?? [1.02, 0.985, 1.015, 0.98, 1.0, 1.0, 1.0, 1.0];
     this.cylinders = [];
     for (let c = 1; c <= n; c++) {
       const order = def.firingOrder.indexOf(c);
@@ -242,11 +256,13 @@ export class EngineSim {
     this.totalInertia = def.inertia + this.dyno.inertia;
     this.maxMg = Math.max(...def.ecu.tables['fuel.torque'].v);
     this.ctx = {
-      rpm: 0, pIm: AMB.p, tIm: AMB.t, pEm: AMB.p, ve: 0.9, mg: 0, mgCommand: 0, soiBtdc: 0, pilotSepDeg: 8, egr: 0,
+      rpm: 0, pIm: AMB.p, tIm: AMB.t, pEm: AMB.p, ve: 0.9, mg: 0, mgCommand: 0, soiBtdc: 0, pilotSepDeg: 8, egr: 0, injPressureBar: 0,
       wallTempK: 400, misfireTempK: 700, noise: 0,
     };
     this.learner = new VtgLearner(this.ecu.maps.vtg);
     this.soiSearch = new SoiSearch();
+    const w = def.warnings;
+    this.soiSearch.limits = { pMaxBar: w.pMaxBar[0], rateBarPerDeg: w.pRiseBarPerDeg[0], egtC: w.egtC[0] + 20 };
     this.lights = new WarningLights(def);
     this.damage = new DamageModel(def);
     this.drive = def.drivetrain ? new Drivetrain(def.drivetrain) : null;
@@ -256,6 +272,7 @@ export class EngineSim {
       egtC: 20, soiBtdc: 0, mg: 0, torqueNm: 0, pMax: new Float64Array(def.cylinders), tExhC: new Float64Array(def.cylinders), clutchTempC: 0,
     };
     this.dyno.pullEnd = def.governor.startRpm;
+    this.dyno.maxTorque = Math.max(800, Math.round(def.rated.torqueNm * 1.6));
     this.reset(85);
   }
 
@@ -365,7 +382,8 @@ export class EngineSim {
   }
 
   setShiftMode(m: ShiftMode): void {
-    if (this.drive) this.drive.shiftMode = m;
+    // automatic gearbox: the converter lock-up is the "clutch", there is no pedal
+    if (this.drive) this.drive.shiftMode = this.def.drivetrain?.transmission === 'automatic' ? 'auto' : m;
   }
 
   setPullGear(g: number): void {
@@ -390,6 +408,9 @@ export class EngineSim {
     const pedalEff = onRoller
       ? dr.phase === 'settle' || dr.phase === 'ramp' ? 100 : dr.liftForShift ? 0 : this.pedal
       : this.dyno.pullActive ? 100 : this.pedal;
+    const vLim = def.drivetrain?.speedLimitKmh;
+    // electronic top-speed limiter (on the roller in road mode the car "drives")
+    const pedalLim = vLim && onRoller ? pedalEff * Math.min(1, Math.max(0, (vLim + 1 - dr.speedKmh) / 3)) : pedalEff;
 
     // --- glow + starter ---
     if (this.glowRemaining > 0) this.glowRemaining = Math.max(0, this.glowRemaining - dt);
@@ -406,7 +427,7 @@ export class EngineSim {
     const airKgPerCyl = ((ve * turbo.pIm * this.geo.displacement) / (R_AIR * tCharge)) * (1 - egr);
     this.airMg = airKgPerCyl * 1e6;
     this.ecu.step(dt, {
-      rpm, pedal: pedalEff, coolantC: thermal.coolant, airMgPerCyl: this.airMg,
+      rpm, pedal: pedalLim, coolantC: thermal.coolant, airMgPerCyl: this.airMg,
       mapBarAbs: turbo.pIm / 1e5, egtC: thermal.egt,
       fuelEnable: this.fuelEnable && this.keyOn, cranking,
     });
@@ -426,6 +447,7 @@ export class EngineSim {
     ctx.soiBtdc = this.ecu.soiBtdc;
     ctx.pilotSepDeg = this.ecu.pilotSepDeg;
     ctx.egr = this.ecu.egr;
+    ctx.injPressureBar = this.ecu.injPressureBar;
     ctx.wallTempK = thermal.coolant + 273.15 + (rpm > 300 ? 110 : 40);
     ctx.misfireTempK = this.glowRemaining > 0 || (cranking && thermal.coolant < 40) ? 650 : 700;
     ctx.noise = this.rng() * 2 - 1;
@@ -496,6 +518,7 @@ export class EngineSim {
       }
     }
     this.crank = newCrank;
+    this.usage.step(dt, this.runState === 'run', this.drive ? this.drive.speedKmh : 0, !!this.drive && this.drive.stand === 'roller');
 
     // cycle-averaged brake torque of the engine (what the dyno would measure in steady state)
     this.cycleTorqueAcc += (gasTorque - frictionTorque) * dDeg;
@@ -514,6 +537,8 @@ export class EngineSim {
     this.rpmAvg += (this.rpm - this.rpmAvg) * Math.min(1, dt / 0.06);
 
     // --- turbo + thermal ---
+    turbo.registerCmd = this.ecu.registerCmd;
+    turbo.eBoostCmd = this.ecu.eBoostCmd;
     turbo.step(dt, mAir, mFuel, this.tExhAvg, this.ecu.boostTargetBar, AMB.t, this.ecu.vtgPilot);
     thermal.extraCoolantW = rpm > 300 ? fx.coolantHeatW * Math.min(1, rpm / 2000) : 0;
     thermal.step(dt, mFuel * LHV_DIESEL, Math.max(0, this.frictionPower), this.tExhAvg - 273.15, rpm, this.ambientC);
@@ -629,6 +654,7 @@ export class EngineSim {
       t: 0, rpm: 0, rpmInstant: 0, crankDeg: 0, runState: 'off', keyOn: false, glowRemaining: 0, torqueNm: 0, powerPs: 0,
       mapBarAbs: 1, boostBar: 0, boostTargetBar: 1, lambda: 99, lambdaMin: 1.2, soiBtdc: 0, mg: 0,
       injPressureBar: 0, egtC: 20, iatC: 20, coolantC: 20, oilC: 20, oilPressureBar: 0, turboRpm: 0, vtgPos: 0,
+      turbo2Rpm: 0, registerPct: 0, eBoostRpm: 0, eBoostPct: 0, railTargetBar: 0,
       pedal: 0, pedalEffective: 0, limiter: 'off', governorActive: false, dynoMode: 'free', dynoTargetRpm: 2000,
       pullRpm: 0, pullFinished: false, pullRamping: false, brakeTorqueNm: 0,
       combRate: new Array<number>(n).fill(0), pEvo: new Array<number>(n).fill(1), misfire: new Array<number>(n).fill(0), load: 0,
@@ -638,7 +664,7 @@ export class EngineSim {
       lightReasons: this.lights.reasons.map(() => ({ text: '', value: 0, limit: 0, unit: '' })), ambientMbar: 1013, ambientC: 20, damageMaxPct: 0,
       damageLoad: new Array<number>(this.damage.parts.length).fill(0), damageStage: new Array<number>(this.damage.parts.length).fill(0),
       seized: false, damageEnabled: true, pistonTempC: new Array<number>(n).fill(20), oilSmoke: 0, waterSmoke: 0,
-      stallCount: 0, stand: 'engine', hasDrivetrain: !!this.drive, rollerMode: 'road', shiftMode: 'auto', gear: 0, pullGear: 4,
+      stallCount: 0, hours: 0, odometerKm: 0, stand: 'engine', hasDrivetrain: !!this.drive, rollerMode: 'road', shiftMode: 'auto', gear: 0, pullGear: 4,
       clutchPedal: 0, clutchLocked: false, slipPct: 0, clutchTempC: 40, clutchTorqueNm: 0, speedKmh: 0, targetKmh: 60, wheelOmega: 0,
       wheelNm: 0, wheelPs: 0, rollerPhase: '', rollerPullFinished: false, coastC0: 0, coastC1: 0, coastValid: false,
       grindCount: 0, shiftHint: '', shiftHintCount: 0, damagedGear: 0, gearWhine: 0,
@@ -668,6 +694,11 @@ export class EngineSim {
     s.oilC = this.thermal.oil;
     s.oilPressureBar = this.thermal.oilPressure;
     s.turboRpm = this.turbo.rpm;
+    s.turbo2Rpm = this.turbo.rpm2;
+    s.registerPct = this.turbo.register * 100;
+    s.eBoostRpm = this.turbo.eRpm;
+    s.eBoostPct = this.turbo.ePowerRel * 100;
+    s.railTargetBar = this.ecu.railTargetBar;
     s.vtgPos = this.turbo.vtg;
     s.pedal = this.pedal;
     s.pedalEffective = this.dyno.pullActive ? 100 : this.pedal;
@@ -717,6 +748,8 @@ export class EngineSim {
     s.oilSmoke = D.fx.oilSmoke;
     s.waterSmoke = D.fx.waterSmoke;
     s.stallCount = this.stallCount;
+    s.hours = this.usage.hours;
+    s.odometerKm = this.usage.km;
     s.damagedGear = D.fx.damagedGear;
     s.gearWhine = D.fx.gearWhine;
     const dr = this.drive;

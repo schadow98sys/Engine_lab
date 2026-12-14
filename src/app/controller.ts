@@ -9,7 +9,8 @@ import type { EngineDefinition } from '../data/engines/types';
 import type { DynoMode } from '../sim/dyno';
 import type { SimSnapshot } from '../sim/engine-sim';
 import type { SoiSearchResult } from '../sim/tools';
-import type { DamageEvent } from '../sim/damage';
+import { damageParts, type DamageEvent } from '../sim/damage';
+import { upgradeEngineState, type EngineState } from '../sim/state/engine-state';
 import type { RollerMode, ShiftMode, Stand } from '../sim/drivetrain';
 import { MapManager } from './maps';
 import type { MainToWorker, SimPerf, WorkerToMain } from './protocol';
@@ -53,7 +54,7 @@ interface SavedDamage {
   reports: DamageReport[];
 }
 
-export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
+export type ScreenId = 'garage' | 'tune' | 'dyno' | 'logs' | 'service' | 'sound' | 'builder' | 'learn' | 'career' | 'settings';
 
 /**
  * Glue between UI, simulation worker and audio. UI code only talks to this class.
@@ -104,8 +105,10 @@ export class AppController {
     this.def = def;
     this.audio = new AudioEngine(def, def.sound);
     this.worker = new SimWorker();
+    // must be the first message: the worker builds the engine from it
+    this.send({ type: 'init', baseId: def.baseId ?? def.id, slotId: def.id, name: def.displayName });
     this.maps = new MapManager(def, (m) => this.send(m));
-    this.logChannels = channelsFor(def.fuel, !!def.drivetrain);
+    this.logChannels = channelsFor(def);
     this.log = new LogBuffer(this.logChannels.length);
     this.runs = new RunManager(def.id);
     this.worker.onmessage = (ev: MessageEvent<WorkerToMain>) => {
@@ -114,6 +117,7 @@ export class AppController {
         this.snap = d.snap;
         this.perf = d.perf;
         this.recordPull(d.snap);
+        if (this.engineState && performance.now() - this.stateSavedAt > 30000) this.saveEngineState();
         if (this.damageDirty) {
           this.damageDirty = false;
           this.saveDamage();
@@ -153,6 +157,7 @@ export class AppController {
       this.applyTestCell();
       this.emit();
     });
+    void this.loadEngineState();
     void loadSetting<SavedDamage>(this.damageKey).then((d) => {
       this.damageLoaded = true;
       this.damageSavedAt = performance.now();
@@ -162,6 +167,46 @@ export class AppController {
       this.send({ type: 'damageRestore', load: d.load, stage: d.stage, failureText: this.failureText, gearboxGear: d.gearboxGear ?? 0 });
       this.emit();
     });
+  }
+
+  // ---------------------------------------------------------------- persistent engine state (Phase 4a)
+
+  /** km, hours, wear, oil, service history of this slot (no effect on the physics yet) */
+  engineState: EngineState | null = null;
+  private stateSavedAt = 0;
+
+  private get stateKey(): string {
+    return `state:${this.def.id}`;
+  }
+
+  private async loadEngineState(): Promise<void> {
+    const ids = damageParts(this.def).map((p) => p.id);
+    this.engineState = upgradeEngineState(await loadSetting<EngineState>(this.stateKey), this.def.id, ids);
+    const st = this.engineState;
+    const parts: Record<string, { wear: number }> = {};
+    for (const [id, p] of Object.entries(st.parts)) parts[id] = { wear: p.wear };
+    this.send({ type: 'engineState', hours: st.hours, km: st.odometerKm, parts });
+    this.stateSavedAt = performance.now();
+    window.addEventListener('pagehide', () => this.saveEngineState());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') this.saveEngineState();
+    });
+  }
+
+  /** counters come from the worker; saved every 30 s and when the page is hidden */
+  saveEngineState(): Promise<void> {
+    const st = this.engineState;
+    const s = this.snap;
+    if (!st || !s) return Promise.resolve();
+    st.hours = s.hours;
+    st.odometerKm = s.odometerKm;
+    this.stateSavedAt = performance.now();
+    return saveSetting(this.stateKey, st);
+  }
+
+  /** save counters + damage right now (before switching the engine) */
+  persistNow(): Promise<void> {
+    return Promise.all([this.saveEngineState(), this.saveDamage()]).then(() => undefined);
   }
 
   private get damageKey(): string {
@@ -177,12 +222,12 @@ export class AppController {
     this.saveDamage();
   }
 
-  private saveDamage(): void {
+  private saveDamage(): Promise<void> {
     const s = this.snap;
-    if (!s || !this.damageLoaded) return;
+    if (!s || !this.damageLoaded) return Promise.resolve();
     this.damageSavedAt = performance.now();
     this.damageSavedPct = s.damageMaxPct;
-    void saveSetting<SavedDamage>(this.damageKey, {
+    return saveSetting<SavedDamage>(this.damageKey, {
       load: s.damageLoad.slice(),
       stage: s.damageStage.slice(),
       failureText: this.failureText,

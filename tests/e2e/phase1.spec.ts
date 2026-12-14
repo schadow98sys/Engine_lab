@@ -53,16 +53,19 @@ test('dyno: start, idle, hold WOT, x-ray, settings – no console errors', async
 
 test('disabled screens are not clickable and say which phase they come in', async ({ page }) => {
   await page.goto('/');
-  const garage = page.locator('.nav-item[data-screen="garage"]');
-  await expect(garage).toBeDisabled();
-  await expect(garage).toHaveAttribute('title', /Phase 4/);
-  // logs exist since phase 3
+  const builder = page.locator('.nav-item[data-screen="builder"]');
+  await expect(builder).toBeDisabled();
+  await expect(builder).toHaveAttribute('title', /Phase 4a\.2/);
+  // logs exist since phase 3, garage since phase 4a.1
   await expect(page.locator('.nav-item[data-screen="logs"]')).toBeEnabled();
+  await expect(page.locator('.nav-item[data-screen="garage"]')).toBeEnabled();
 });
 
 test('GLB path: procedural model exported as GLB loads and animates through the same rig', async ({ page }) => {
   const problems = collectConsole(page);
   await page.goto('/');
+  // the app boots after the garage is loaded from IndexedDB (Phase 4a)
+  await page.waitForFunction(() => (window as any).__engineLab);
   const r = await page.evaluate(() => (window as any).__engineLab.glbSelfTest());
   expect(r.pistonsFound).toBe(4);
   expect(r.crankFound).toBe(true);

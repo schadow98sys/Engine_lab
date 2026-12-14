@@ -3,12 +3,22 @@ import { DIESEL_TABLES } from './diesel-tables';
 import { PETROL_TABLES } from './petrol-tables';
 import type { MapExport, MapSet, TableSpec } from './types';
 
-/** Der passende Tabellensatz wird allein über die Kraftstoffart gewählt. */
-export function tablesFor(def: Pick<EngineDefinition, 'fuel'>): readonly TableSpec[] {
-  return def.fuel === 'diesel' ? DIESEL_TABLES : PETROL_TABLES;
+const cache = new WeakMap<EngineDefinition, readonly TableSpec[]>();
+
+/**
+ * Tabellensatz nach Kraftstoff, gefiltert nach Einspritzsystem und Aufladung
+ * (PD-Dauer nur bei Pumpe-Düse, Raildruck nur bei Common Rail, Register nur beim Biturbo …).
+ */
+export function tablesFor(def: EngineDefinition): readonly TableSpec[] {
+  let t = cache.get(def);
+  if (!t) {
+    t = (def.fuel === 'diesel' ? DIESEL_TABLES : PETROL_TABLES).filter((s) => !s.when || s.when(def));
+    cache.set(def, t);
+  }
+  return t;
 }
 
-export function specById(def: Pick<EngineDefinition, 'fuel'>, id: string): TableSpec | undefined {
+export function specById(def: EngineDefinition, id: string): TableSpec | undefined {
   return tablesFor(def).find((t) => t.id === id);
 }
 
@@ -35,7 +45,7 @@ export function exportMap(def: EngineDefinition, map: MapSet): MapExport {
     const t = def.ecu.tables[spec.id];
     axes[spec.id] = t.y ? { x: [...t.x], y: [...t.y] } : { x: [...t.x] };
   }
-  return { format: 'engine-lab-map', schema: 2, engineId: def.id, name: map.name, axes, tables: { ...map.tables } };
+  return { format: 'engine-lab-map', schema: 2, engineId: def.baseId ?? def.id, name: map.name, axes, tables: { ...map.tables } };
 }
 
 /** Prüft einen Import vollständig. Wirft mit klarer Meldung, nichts wird halb übernommen. */
@@ -44,7 +54,7 @@ export function validateImport(def: EngineDefinition, raw: unknown): { name: str
   const o = raw as Partial<MapExport>;
   if (o.format !== 'engine-lab-map') throw new Error('Das ist keine Engine-Lab-Map.');
   if (o.schema !== 2) throw new Error(`Map-Version ${String(o.schema)} wird nicht unterstützt.`);
-  if (o.engineId !== def.id) throw new Error(`Die Map ist für "${String(o.engineId)}", nicht für ${def.name}.`);
+  if (o.engineId !== def.id && o.engineId !== (def.baseId ?? def.id)) throw new Error(`Die Map ist für "${String(o.engineId)}", nicht für ${def.name}.`);
   if (!o.tables || typeof o.tables !== 'object') throw new Error('Tabellen fehlen.');
   const tables: Record<string, number[]> = {};
   for (const spec of tablesFor(def)) {

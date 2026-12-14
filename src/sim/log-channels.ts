@@ -1,4 +1,4 @@
-import type { FuelType } from '../data/engines/types';
+import type { EngineDefinition, FuelType } from '../data/engines/types';
 import type { SimSnapshot } from './engine-sim';
 
 /** One data-log channel. `get` reads the value from a snapshot (worker side). */
@@ -28,7 +28,7 @@ export const DIESEL_CHANNELS: readonly LogChannel[] = [
   { id: 'duration', label: 'PD-Dauer', unit: '°KW', decimals: 1, color: C.lime, min: 0, max: 40, get: (s) => s.injDurationDeg },
   { id: 'soi', label: 'Spritzbeginn', unit: '° v.OT', decimals: 1, color: C.green, min: -5, max: 25, get: (s) => s.soiBtdc },
   { id: 'pilot', label: 'Pilot-Abstand', unit: '°KW', decimals: 1, color: C.grey, min: 0, max: 20, get: (s) => s.pilotSepDeg },
-  { id: 'injP', label: 'Einspritzdruck PD', unit: 'bar', decimals: 0, color: C.orange, min: 0, max: 2200, get: (s) => s.injPressureBar },
+  { id: 'injP', label: 'Einspritzdruck', unit: 'bar', decimals: 0, color: C.orange, min: 0, max: 2200, get: (s) => s.injPressureBar },
   { id: 'lambda', label: 'Lambda', unit: 'λ', decimals: 2, color: C.yellow, min: 1, max: 3, get: (s) => Math.min(4, s.lambda) },
   { id: 'lambdaMin', label: 'Rauchgrenze', unit: 'λ', decimals: 2, color: C.grey, min: 1, max: 3, get: (s) => s.lambdaMin },
   { id: 'smoke', label: 'Trübung', unit: '1/m', decimals: 2, color: C.pink, min: 0, max: 3, get: (s) => s.smokeK },
@@ -73,10 +73,40 @@ export const DIESEL_DEFAULT_LANES: readonly (readonly string[])[] = [
   ['pmax', 'smoke'],
 ];
 
-export function channelsFor(fuel: FuelType, drivetrain = false): readonly LogChannel[] {
-  // petrol channels come with the petrol engine (phase 4)
-  const base = fuel === 'diesel' ? DIESEL_CHANNELS : DIESEL_CHANNELS;
-  return drivetrain ? [...base, ...DRIVETRAIN_CHANNELS] : base;
+/** channels that only exist with a certain injection system / charging (Phase 4a) */
+const RAIL_CHANNEL: LogChannel = { id: 'railTarget', label: 'Raildruck Soll', unit: 'bar', decimals: 0, color: C.grey, min: 0, max: 2200, get: (s) => s.railTargetBar };
+const TURBO2_CHANNELS: readonly LogChannel[] = [
+  { id: 'turbo2', label: 'Turbo 2', unit: 'krpm', decimals: 0, color: C.purple, min: 0, max: 220, get: (s) => s.turbo2Rpm / 1000 },
+  { id: 'register', label: 'Registerklappe', unit: '%', decimals: 0, color: C.yellow, min: 0, max: 100, get: (s) => s.registerPct },
+];
+const EBOOST_CHANNELS: readonly LogChannel[] = [
+  { id: 'eboost', label: 'E-Verdichter', unit: 'krpm', decimals: 0, color: C.teal, min: 0, max: 80, get: (s) => s.eBoostRpm / 1000 },
+  { id: 'eboostP', label: 'E-Verdichter Leistung', unit: '%', decimals: 0, color: C.green, min: 0, max: 100, get: (s) => s.eBoostPct },
+];
+
+const channelCache = new WeakMap<object, readonly LogChannel[]>();
+
+/** The same definition always gives the same list (worker and main thread must agree on the order). */
+export function channelsFor(def: Pick<EngineDefinition, 'fuel' | 'injection' | 'turbo2' | 'eBooster' | 'drivetrain'>): readonly LogChannel[] {
+  const hit = channelCache.get(def);
+  if (hit) return hit;
+  // petrol channels come with the petrol engines (phase 4b)
+  const sys = def.injection.system;
+  const cr = sys === 'common-rail-solenoid' || sys === 'common-rail-piezo';
+  const out: LogChannel[] = [];
+  for (const c of DIESEL_CHANNELS) {
+    if (c.id === 'duration' && sys !== 'pumpe-duese') continue;
+    if (c.id === 'pilot' && def.injection.pilotMg <= 0) continue;
+    out.push(c);
+    if (c.id === 'injP' && cr) out.push(RAIL_CHANNEL);
+    if (c.id === 'turbo') {
+      if (def.turbo2) out.push(...TURBO2_CHANNELS);
+      if (def.eBooster) out.push(...EBOOST_CHANNELS);
+    }
+  }
+  if (def.drivetrain) out.push(...DRIVETRAIN_CHANNELS);
+  channelCache.set(def, out);
+  return out;
 }
 
 export function defaultLanes(fuel: FuelType): readonly (readonly string[])[] {

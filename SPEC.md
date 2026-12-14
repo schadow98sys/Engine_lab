@@ -57,6 +57,32 @@ klingen, ein Boxer nach Boxer-Blubbern, ein Flatplane-V8 nach Kreischen).
 7. LEARN: Kurze Lektionen (Was ist VE? Warum klopft ein Motor? Diesel vs. Benziner)
 8. CAREER: Aufträge ("Leerlauf stabilisieren", "Teillast-Gemisch auf ±5 % bringen",
    "350 PS ohne Klopfen"), Budget, Teile freischalten
+9. SERVICE: Wartung und Diagnose (eigener Bereich in der Navigation, siehe unten)
+
+## Service (Wartung & Diagnose)
+Eigener Screen in der linken Navigation. Alles wirkt echt auf Physik, Sound und Schadensmodell.
+
+Wartungsteile mit Zustand, Alterung und Intervall (Betriebsstunden/Kilometer):
+- Motoröl: verschiedene Viskositäten (z. B. 0W-30, 5W-30, 5W-40, 10W-40, 15W-40) und
+  Freigaben (z. B. VW 505 01 / 506 01 / 507 00). Wirkung auf Öldruck, Reibung,
+  Kaltstart und Verschleiß. Öl altert (Scherung, Oxidation), beim Diesel Rußeintrag.
+- Zahnriemen + Wasserpumpe mit Wechselintervall; Riss = Ventilschaden (Ventile treffen Kolben).
+- Luftfilter (Druckverlust → weniger Luft), Kraftstofffilter (Förderdruck).
+- Glühkerzen (Kaltstart, weißer Rauch, Fehlzündungen beim Start).
+- Injektoren / PD-Elemente (Mengenstreuung pro Zylinder, Tropfen, Spritzbild).
+- AGR-Ventil + Ansaugbrücke verkokt (weniger Luft, AGR klemmt).
+- Ladeluftschläuche undicht (Ladedruckverlust, hörbares Zischen).
+- Kühlmittel + Thermostat (klemmt offen = kalt, klemmt zu = Überhitzung).
+
+Diagnose:
+- Kompressionstest (pro Zylinder, Anlasser-Drehzahl), Druckverlusttest (Ventile, Ringe, Dichtung)
+- Ladeluftstrecke abdrücken (Leck finden)
+- Ölanalyse (Viskosität, Ruß, Kraftstoff-/Kühlmitteleintrag, Abrieb)
+- Fehlerspeicher (Fehlercodes mit Umgebungsbedingungen) und Messwerte (wie ein Diagnosetester)
+
+Architektur-Voraussetzung (ab Phase 4a angelegt): Jedes Bauteil hat einen Zustand
+(Verschleiß 0–1, Alter), der Motor zählt Betriebsstunden und Kilometer, Ölzustand und
+Wartungsintervalle sind Teil des gespeicherten Motorzustands.
 
 ## Motor-Builder (von Grund auf)
 - Bauform: Reihe, V (Bankwinkel frei), Boxer, VR, W, Einzylinder, Wankel
@@ -112,6 +138,10 @@ klingen, ein Boxer nach Boxer-Blubbern, ein Flatplane-V8 nach Kreischen).
 - 4.0 TDI V8, Biturbo mit Registeraufladung plus elektrisch angetriebenem
   Verdichter gegen das Turboloch (tiefes V8-Diesel-Grollen, Leerlauf ~650 rpm,
   Begrenzer ~5000 rpm; E-Verdichter mit eigenem Hochdrehgeräusch simulieren)
+
+Wichtig für alle Motoren: Jeder Motor muss **hörbar anders** klingen (Einspritzsystem,
+Zylinderzahl, Bankwinkel, Zündfolge, Aufladung) und bekommt ein **eigenes, passendes Getriebe**
+(Übersetzungen, Achse, Reifen, Fahrzeugmasse) für den Rollenprüfstand.
 
 Wichtig für die Diesel: Jeder Motor bekommt ein eigenes Einspritzsystem-Modell
 (Pumpe-Düse / Verteilerpumpe / Common Rail Magnetventil / Piezo), weil das
@@ -169,12 +199,22 @@ Sound Lab:
 - A/B-Vergleich zweier Setups
 
 ## Umsetzung in Phasen
-1. Grundgerüst: UI-Layout, Navigation, ein Motor (1.9 TDI) mit Physik, Dyno und Synthese-Sound
-2. Tune-Screen mit Grid/3D-Tabellen (inkl. Diesel-Tabellen), Live-Cursor und Werkzeugen
-3. Logs, Dyno-Sheet, Warnleuchten, Schadensmodell
-4. Motor-Builder und alle Preset-Motoren mit Klangprofilen
-5. Sample-Schicht, Sound Lab, Hörpositionen
-6. Learn und Career
+1. ✓ Grundgerüst: UI-Layout, Navigation, ein Motor (1.9 TDI) mit Physik, Dyno und Synthese-Sound
+2. ✓ Tune-Screen mit Grid/3D-Tabellen (inkl. Diesel-Tabellen), Live-Cursor und Werkzeugen
+3. ✓ Logs, Dyno-Sheet, Warnleuchten, Schadensmodell
+3b. ✓ Getriebe (5-Gang, Kupplung) und Rollenprüfstand (Radleistung, Pull im Gang)
+4a. Motor-Builder + Diesel-Familie: 2.0 TDI R4 (Common Rail), 2.5 TDI V6 (VP44),
+    3.0 TDI V6 (CR Piezo), 4.0 TDI V8 (Biturbo + E-Verdichter); Garage.
+    Erster Schritt: Architektur für Verschleiß/Betriebsstunden/Kilometer/Ölzustand/
+    Wartungsintervalle im Motorzustand (noch keine Service-Funktionen).
+4b. Benziner-Basis: 1.8T 20V, 2.0 R4 Turbo DI, 2.5 R5 Turbo, 3.0 R6 Turbo, 1.0 R3 Turbo
+4c. Exoten: Boxer-4, Boxer-6, V8 Crossplane, V8 Flatplane, V8 Twin-Turbo, V10, V12,
+    Wankel, Motorrad-R4, Einzylinder, V2
+5. Service: Wartung (Öl, Zahnriemen/Wasserpumpe, Filter, Glühkerzen, Injektoren/PD,
+   AGR/Ansaugbrücke, Ladeluftschläuche, Kühlmittel/Thermostat) und Diagnose
+   (Kompression, Druckverlust, Ladeluft abdrücken, Ölanalyse, Fehlerspeicher, Messwerte)
+6. Sample-Schicht, Sound Lab, Hörpositionen
+7. Learn und Career
 
 ## Qualitätsanforderungen
 - Stabile 60 fps auf dem iPhone, Audio ohne Aussetzer

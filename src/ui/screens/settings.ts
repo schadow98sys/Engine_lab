@@ -168,7 +168,9 @@ export class SettingsScreen {
       h('div.row', {}, h('span.note', { text: 'Korrektur Dyno-Sheet:' }), normSeg),
       h('div.row', {}, h('span.note', { text: 'Schäden:' }), this.damageBtn,
         h('span.note', { text: 'Aus = Belastung und Warnungen laufen weiter, aber nichts geht kaputt.' })),
-      ...(app.def.drivetrain ? [h('div.row', {}, h('span.note', { text: 'Schalten (Rolle):' }), shiftSeg,
+      ...(app.def.drivetrain?.transmission === 'automatic' ? [h('div.row', {}, h('span.note', { text: 'Schalten (Rolle):' }),
+        h('span.note', { text: `Wandler-Automatik (${app.def.drivetrain.gears.length} Gänge): du schaltest mit ▲/▼, ein Kupplungspedal gibt es nicht. Eigenes Automatik-Schaltprogramm kommt später.` }))] : []),
+      ...(app.def.drivetrain && app.def.drivetrain.transmission !== 'automatic' ? [h('div.row', {}, h('span.note', { text: 'Schalten (Rolle):' }), shiftSeg,
         h('span.note', { text: 'Ohne = Kupplung geht automatisch. Mit = du trittst selbst (Slider KUPPL oder Taste c). Schalten ohne Kupplung oder Überdrehen beim Runterschalten kracht und schadet dem Getriebe.' }))] : []),
     );
     this.syncAmbient = () => {

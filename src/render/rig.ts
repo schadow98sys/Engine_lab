@@ -38,6 +38,7 @@ export class RiggedEngineVisual implements EngineVisual {
   private readonly valvesEx: Moving[][] = [];
   private readonly crank: THREE.Object3D | null;
   private readonly cam: THREE.Object3D | null;
+  private readonly extraCams: THREE.Object3D[] = [];
   private readonly flywheel: THREE.Object3D | null;
   private readonly turboWheel: THREE.Object3D | null;
   private readonly vtgRod: Moving | null;
@@ -76,6 +77,10 @@ export class RiggedEngineVisual implements EngineVisual {
     }
     this.crank = find(N.crankshaft);
     this.cam = find(N.camshaft);
+    for (let k = 2; k <= 4; k++) {
+      const c = find(`${N.camshaft}_${k}`);
+      if (c) this.extraCams.push(c);
+    }
     const fw = find(N.flywheel);
     this.flywheel = fw;
     this.turboWheel = find(N.turboWheel);
@@ -106,6 +111,7 @@ export class RiggedEngineVisual implements EngineVisual {
     for (const list of [...this.valvesIn, ...this.valvesEx]) for (const m of list) this.internals.push(m.node);
     if (this.crank) this.internals.push(this.crank);
     if (this.cam) this.internals.push(this.cam);
+    for (const c of this.extraCams) this.internals.push(c);
     this.buildDamageTargets(def);
     this.setXray(false);
   }
@@ -184,6 +190,7 @@ export class RiggedEngineVisual implements EngineVisual {
     const rad = (deg * Math.PI) / 180;
     if (this.crank) this.crank.rotation.x = rad;
     if (this.cam) this.cam.rotation.x = rad / 2;
+    for (let k = 0; k < this.extraCams.length; k++) this.extraCams[k].rotation.x = rad / 2;
     if (this.flywheel) this.flywheel.rotation.x = rad;
     if (!this.xray) return; // internals are hidden behind the shell anyway
     for (let i = 0; i < this.pistons.length; i++) {

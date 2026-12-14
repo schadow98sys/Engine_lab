@@ -184,6 +184,7 @@ button { font: inherit; color: inherit; }
   font-family: var(--mono); font-size: 10.5px; font-weight: 600;
 }
 .slot i { width: 7px; height: 7px; border-radius: 50%; background: #3aa0ff; display: block; }
+button.slot { color: var(--text); cursor: pointer; }
 .run {
   height: 22px; padding: 0 7px; border-radius: 6px; display: inline-flex; align-items: center;
   font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
@@ -700,3 +701,43 @@ button.light { cursor: pointer; }
 .ds-head > button, .ds-head > .seg { flex: none; }
 .ds-peak { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dyno-sheet.has-x:not(.expanded) .ds-title { display: none; }
+
+/* garage screen (Phase 4a) */
+.garage { overflow-y: auto; padding: 8px 10px 20px; }
+.g-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.g-head h2 { font-size: 12px; font-weight: 600; margin: 0; }
+.g-count { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+.g-msg { font-size: 10px; color: var(--text-2); max-width: 260px; }
+.g-msg.err { color: var(--red); }
+.g-new { display: inline-flex; align-items: center; gap: 6px; }
+.sel {
+  height: 26px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+  font-size: 10.5px; padding: 0 6px;
+}
+.g-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(262px, 1fr)); gap: 8px; }
+.g-card { padding: 8px 10px 9px; display: flex; flex-direction: column; gap: 6px; }
+.g-card.active { border-color: #2f5e8f; }
+.g-title { display: flex; align-items: center; gap: 7px; min-height: 22px; }
+.g-title b { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-idx {
+  flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--panel-2); border: 1px solid var(--border); font-family: var(--mono); font-size: 9.5px; font-weight: 600;
+}
+.g-badge {
+  margin-left: auto; font-family: var(--mono); font-size: 8px; letter-spacing: 0.1em; padding: 2px 6px; border-radius: 5px;
+  color: #9fd0ff; background: #15283d; border: 1px solid #2f5e8f;
+}
+.g-name-in {
+  flex: 1; min-width: 0; height: 24px; border-radius: 6px; border: 1px solid #2f5e8f; background: var(--panel-2);
+  color: var(--text); font-size: 12px; padding: 0 7px;
+}
+.g-sub { font-size: 10px; color: var(--text-2); }
+.g-specs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.g-kv { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.g-v { font-family: var(--mono); font-size: 10px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-v.ok { color: var(--green); }
+.g-v.warn { color: var(--amber); }
+.g-v.crit { color: var(--red); }
+.g-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; }
+.g-actions .btn { height: 24px; padding: 0 9px; font-size: 10px; }
+.btn.danger { border-color: #5a2a2a; color: #ffb4aa; }
