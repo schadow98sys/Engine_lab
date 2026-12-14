@@ -50,6 +50,17 @@ export class TurboSystem {
   compressorPower = 0;
   massFlowAir = 0;
   boostTargetPa = AMB.p;
+  // --- petrol (Phase 4b): throttle between charge pipe and manifold, blow-off valve ---
+  private readonly thr: { areaMax: number; volume: number; bov: boolean } | null;
+  /** throttle opening 0…1 (from the ECU) */
+  throttle = 1;
+  /** charge pressure before the throttle (Pa); diesels: = pIm */
+  pCh = AMB.p;
+  /** air through the throttle (kg/s) */
+  throttleFlow = 0;
+  /** blow-off valve opening 0…1 and the air it dumps (kg/s) – the "pssh" */
+  bovOpen = 0;
+  bovFlow = 0;
   /** damage model: turbine/compressor efficiency factor and bearing friction factor */
   damageEff = 1;
   damageFriction = 1;
@@ -64,6 +75,8 @@ export class TurboSystem {
     this.eDef = def.eBooster ?? null;
     this.flowRef = def.turbo.flowRef ?? 0.13;
     this.pemLimitPa = (def.turbo.pemLimitBar ?? 3.0) * 1e5;
+    const ps = def.petrol;
+    this.thr = ps ? { areaMax: (Math.PI / 4) * ps.throttleDiameter * ps.throttleDiameter, volume: ps.manifoldVolume, bov: ps.bov } : null;
   }
 
   reset(tAmbient: number): void {
@@ -76,6 +89,10 @@ export class TurboSystem {
     this.ePowerRel = 0;
     this.register = 0;
     this.pIm = AMB.p;
+    this.pCh = AMB.p;
+    this.throttleFlow = 0;
+    this.bovOpen = 0;
+    this.bovFlow = 0;
     this.tIm = tAmbient;
     this.pEm = AMB.p;
     this.tEm = tAmbient;
@@ -148,13 +165,40 @@ export class TurboSystem {
     this.compressorPr = pr;
     const icLoss = 0.035e5 * Math.min(1, (mAir / fr) ** 2);
     const pBoost = Math.max(AMB.p * 0.97, AMB.p * pr - icLoss - 0.01e5 * (mAir / fr));
-    this.pIm += (pBoost - this.pIm) * Math.min(1, dt / 0.05);
+    let mComp = mAir;
+    const th = this.thr;
+    if (th) {
+      // --- petrol: charge pipe → throttle (compressible orifice) → manifold (filling/emptying) ---
+      if (th.bov) {
+        const dp = this.pCh - this.pIm;
+        // diverter valve: manifold vacuum opens it when the throttle shuts on boost
+        if (dp > 0.3e5 && this.throttle < 0.6) this.bovOpen += (1 - this.bovOpen) * Math.min(1, dt / 0.012);
+        else if (dp < 0.08e5 || this.throttle > 0.7) this.bovOpen += (0 - this.bovOpen) * Math.min(1, dt / 0.04);
+      }
+      const chTarget = AMB.p + (pBoost - AMB.p) * (1 - 0.85 * this.bovOpen);
+      this.bovFlow = this.bovOpen * 0.0009 * Math.sqrt(Math.max(0, this.pCh - AMB.p));
+      this.pCh += (chTarget - this.pCh) * Math.min(1, dt / 0.04);
+      const thrOpen = clamp01(this.throttle);
+      const area = th.areaMax * (1 - Math.cos((thrOpen * Math.PI) / 2)) + 2.5e-6;
+      const up = this.pCh >= this.pIm ? this.pCh : this.pIm;
+      const dn = this.pCh >= this.pIm ? this.pIm : this.pCh;
+      const prT = dn / up;
+      const psi = prT < 0.528 ? 0.6847 : Math.sqrt(7 * (Math.pow(prT, 1.4286) - Math.pow(prT, 1.7143)));
+      const mThr = ((0.82 * area * up) / Math.sqrt(R_AIR * this.tIm)) * psi * (this.pCh >= this.pIm ? 1 : -1);
+      this.throttleFlow = mThr;
+      this.pIm += ((R_AIR * this.tIm) / th.volume) * (mThr - mAir) * dt;
+      if (this.pIm < 0.08e5) this.pIm = 0.08e5;
+      mComp = Math.max(0, mThr) + this.bovFlow;
+    } else {
+      this.pIm += (pBoost - this.pIm) * Math.min(1, dt / 0.05);
+      this.pCh = this.pIm;
+    }
     const dmg = this.damageEff < 1 ? 0.5 + 0.5 * this.damageEff : 1;
     const effC = d.compressorEff * dmg;
     const prExp1 = Math.pow(pr1, 0.2857) - 1;
     const share1 = 1 - 0.5 * regC;
     let tComp = tIn * (1 + prExp1 / effC);
-    let pComp1 = (share1 * mAir * CP_AIR * tIn * prExp1) / effC;
+    let pComp1 = (share1 * mComp * CP_AIR * tIn * prExp1) / effC;
     let pComp2 = 0;
     if (d2) {
       const effC2 = d2.compressorEff * dmg;
@@ -175,22 +219,24 @@ export class TurboSystem {
     // --- exhaust manifold + turbine(s) (nozzle equation) ---
     const mExh = mAir + mFuel;
     this.tEm += (tExhIn - this.tEm) * Math.min(1, dt / 0.05);
+    // VTG: one variable nozzle. Wastegate: fixed turbine + bypass that carries no turbine work.
     const area1 = d.areaClosed + (d.areaOpen - d.areaClosed) * this.vtg;
     const area2 = d2 ? regT * (d2.areaClosed + (d2.areaOpen - d2.areaClosed) * this.vtg) : 0;
     const area = area1 + area2;
+    const turbArea1 = d.wastegate ? d.areaClosed : area1;
     const pOut = AMB.p + 0.12e5 * Math.min(1.5, (mExh / fr) ** 2);
     const k = (mExh * Math.sqrt(R_AIR * this.tEm)) / area;
     const pEmTarget = Math.sqrt(pOut * pOut + k * k);
     this.pEm += (pEmTarget - this.pEm) * Math.min(1, dt / 0.02);
     const prTurb = pOut / this.pEm;
     const expansion = 1 - Math.pow(prTurb, 0.248);
-    const f1 = area1 / area;
+    const f1 = turbArea1 / area;
     const etaT = d.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm / (d.maxRpm * 0.372))) * this.damageEff;
     const pTurb1 = f1 * mExh * CP_EXH * this.tEm * etaT * expansion;
     let pTurb2 = 0;
     if (d2) {
       const etaT2 = d2.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm2 / (d2.maxRpm * 0.372))) * this.damageEff;
-      pTurb2 = (1 - f1) * mExh * CP_EXH * this.tEm * etaT2 * expansion;
+      pTurb2 = (area2 / area) * mExh * CP_EXH * this.tEm * etaT2 * expansion;
     }
     this.turbinePower = pTurb1 + pTurb2;
 
@@ -214,22 +260,31 @@ export class TurboSystem {
 
     // --- VTG controller: feed-forward position + PI trim, exhaust back-pressure limit ---
     this.boostTargetPa = boostTargetBarAbs * 1e5;
-    const errBar = (this.boostTargetPa - this.pIm) / 1e5;
+    // petrol: the boost sensor sits before the throttle (charge pressure)
+    const pCtl = this.pCh;
+    const errBar = (this.boostTargetPa - pCtl) / 1e5;
+    const iOld = this.vtgI;
     this.vtgI += d.vtgKi * errBar * dt;
     if (this.vtgI > 0.3) this.vtgI = 0.3;
     if (this.vtgI < -0.3) this.vtgI = -0.3;
     let vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
+    // wastegate: no wind-up while it is already shut and the turbo is still spooling
+    // (otherwise the boost overshoots far once it gets there)
+    if (d.wastegate && vtg < 0 && errBar > 0) {
+      this.vtgI = iOld;
+      vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
+    }
     if (d.vtgKd) {
       // D part on the measured boost: opens the vanes while the pressure is still rising fast
       // (big twin-turbo systems store a lot of shaft energy and would overshoot otherwise)
-      const rate = dt > 0 ? (this.pIm - this.pImPrev) / 1e5 / dt : 0;
+      const rate = dt > 0 ? (pCtl - this.pImPrev) / 1e5 / dt : 0;
       this.dBoost += (rate - this.dBoost) * Math.min(1, dt / 0.03);
       vtg += d.vtgKd * this.dBoost;
     }
-    this.pImPrev = this.pIm;
+    this.pImPrev = pCtl;
     const pemExcess = (this.pEm - this.pemLimitPa) / 1e5;
     if (pemExcess > 0) vtg += pemExcess * 1.5;
-    if (this.pIm > this.boostTargetPa + 0.25e5) vtg = 1;
+    if (pCtl > this.boostTargetPa + 0.25e5) vtg = 1;
     this.vtg += (clamp01(vtg) - this.vtg) * Math.min(1, dt / 0.08);
   }
 }

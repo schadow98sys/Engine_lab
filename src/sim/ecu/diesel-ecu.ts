@@ -2,23 +2,9 @@ import type { EngineDefinition } from '../../data/engines/types';
 import { AFR_STOICH_DIESEL } from '../constants';
 import { injPressure, mgFromDuration } from '../engine/injection';
 import { LiveTable } from '../maps/lookup';
+import type { EcuInputs, EngineEcu, FuelLimiter } from './ecu';
 
-export interface EcuInputs {
-  rpm: number;
-  /** 0..100 % */
-  pedal: number;
-  coolantC: number;
-  /** measured fresh air per cylinder per cycle (mg), like an air-mass meter */
-  airMgPerCyl: number;
-  /** intake manifold pressure, bar abs */
-  mapBarAbs: number;
-  egtC: number;
-  fuelEnable: boolean;
-  cranking: boolean;
-}
-
-/** Which limiter defines the current fuel quantity. */
-export type FuelLimiter = 'none' | 'idle' | 'driver' | 'torque' | 'smoke' | 'governor' | 'cranking' | 'protect' | 'off';
+export type { EcuInputs, FuelLimiter } from './ecu';
 
 /** Live maps of the diesel ECU (edited from the tune screen). */
 export class DieselMaps {
@@ -95,7 +81,7 @@ export class DieselMaps {
  * PD duration → delivered quantity, SOI, pilot, boost target, VTG pre-control, EGR,
  * idle PI governor, full-load governor, glow control. All maps are live.
  */
-export class DieselEcu {
+export class DieselEcu implements EngineEcu {
   private readonly def: EngineDefinition;
   readonly maps: DieselMaps;
   /** commanded quantity after all limiters (mg/stroke) */

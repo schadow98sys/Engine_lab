@@ -23,6 +23,7 @@ interface TileView {
 const TILE_LABEL: Record<TileId, string> = {
   rpm: 'RPM', boost: 'BOOST', lambda: 'LAMBDA', soi: 'SOI', mg: 'MENGE', egt: 'EGT', vtg: 'VTG', egr: 'AGR',
   air: 'LUFT', pmax: 'P MAX', duration: 'DAUER', coolant: 'KÜHLM.', pedal: 'PEDAL', pilot: 'PILOT', rail: 'RAIL', charge: 'LADER 2',
+  map: 'MAP', knock: 'KNOCK', duty: 'INJ DUTY', cltrim: 'CL TRIM', throttle: 'DROSSEL', wg: 'WG',
 };
 
 /** quick-tune lambda targets */
@@ -251,9 +252,10 @@ export class TuneScreen {
       ? 'Fix from pull gibt es für Drehmoment- und Rauchbegrenzer.'
       : this.app.lastPull ? 'Letzten Dyno-Pull auswerten: Menge runter, wo λ < 1,20 oder EGT > 780 °C' : 'Erst einen Pull im Dyno fahren (Modus „Pull“).';
     this.btn.apply.disabled = !spec.learn || this.qtPending !== null;
-    this.btn.apply.title = spec.learn ? 'Gelernte VTG-Stellungen in die Tabelle übernehmen' : 'Lernen gibt es nur für die VTG-Vorsteuerung.';
+    const lt = this.app.def.fuel === 'petrol' ? 'Wastegate' : 'VTG';
+    this.btn.apply.title = spec.learn ? `Gelernte ${lt}-Stellungen in die Tabelle übernehmen` : `Lernen gibt es nur für die ${lt}-Vorsteuerung.`;
     this.btn.learn.disabled = !spec.learn;
-    this.btn.learn.title = spec.learn ? 'Learn map: Regler-Stellungen im stationären Betrieb sammeln' : 'Lernen gibt es nur für die VTG-Vorsteuerung.';
+    this.btn.learn.title = spec.learn ? 'Learn map: Regler-Stellungen im stationären Betrieb sammeln' : `Lernen gibt es nur für die ${lt}-Vorsteuerung.`;
     toggleClass(this.btn.learn, 'on', !!s?.learnOn);
     toggleClass(this.root, 'previewing', !!this.proposal);
   }
@@ -320,6 +322,9 @@ export class TuneScreen {
       case 'air': return s.airMg;
       case 'coolant': return s.coolantC;
       case 'map': return s.mapBarAbs;
+      case 'iat': return s.iatC;
+      case 'dmap': return 0;
+      case 'boost': return s.boostTargetBar + s.ambientMbar / 1000;
     }
   }
 
@@ -370,10 +375,11 @@ export class TuneScreen {
       case 'vtg-actual': {
         const target = s.boostTargetBar + 1.01325;
         if (target < 1.1) {
-          this.toast('Hier regelt der VTG-Regler nicht (kein Ladedruck-Soll). Gib mehr Last.');
+          this.toast(s.petrol ? 'Hier regelt das Wastegate nicht (kein Ladedruck-Soll). Gib mehr Gas.' : 'Hier regelt der VTG-Regler nicht (kein Ladedruck-Soll). Gib mehr Last.');
           return;
         }
-        if (Math.abs(s.mapBarAbs - target) > 0.08) {
+        // petrol: the boost sensor sits before the throttle
+        if (Math.abs((s.petrol ? s.chargeBarAbs : s.mapBarAbs) - target) > 0.08) {
           this.toast('Ladedruck ist noch nicht eingeregelt – kurz stationär halten und nochmal.');
           return;
         }
@@ -385,6 +391,23 @@ export class TuneScreen {
         this.setCell(idx, durationForMg(this.app.def.injection, t.x[c], t.y[r]), 'Quick tune');
         return;
       }
+      case 've-lambda': {
+        // fuel ∝ VE: scale the cell so that the measured lambda (incl. closed-loop trim) meets the target
+        if (s.lambda > 20 || s.limiter === 'overrun' || s.limiter === 'rev') {
+          this.toast('Kein gültiges Lambda (Schub oder Begrenzer). Gib etwas Gas.');
+          return;
+        }
+        const old = this.app.maps.values(spec.id)[idx];
+        const corr = (s.lambda / s.lambdaTarget) * (1 + s.clTrimPct / 100);
+        if (Math.abs(corr - 1) < 0.005) {
+          this.grid.selectIndex(idx);
+          this.toast('VE passt schon (Abweichung unter 0,5 %).');
+          return;
+        }
+        this.setCell(idx, old * corr, 'Quick tune');
+        return;
+      }
+      case 'ign-mbt':
       case 'soi-mbt': {
         this.qtPending = 'soi';
         this.app.send({ type: 'soiSearch' });
@@ -401,19 +424,21 @@ export class TuneScreen {
       this.toast(r.message);
       return;
     }
-    const spec = this.app.maps.spec('timing.soi');
-    const t = this.app.def.ecu.tables['timing.soi'];
+    const petrol = this.app.def.fuel === 'petrol';
+    const tid = petrol ? 'ign.base' : 'timing.soi';
+    const spec = this.app.maps.spec(tid);
+    const t = this.app.def.ecu.tables[tid];
     const c = Math.round(axisPos(t.x, r.rpm));
-    const row = t.y ? Math.round(axisPos(t.y, r.mg)) : 0;
+    const row = t.y ? Math.round(axisPos(t.y, petrol ? r.map : r.mg)) : 0;
     const idx = row * t.x.length + c;
-    if (this.spec.id !== 'timing.soi') this.selectTable('timing.soi');
-    const old = this.app.maps.values('timing.soi')[idx];
+    if (this.spec.id !== tid) this.selectTable(tid);
+    const old = this.app.maps.values(tid)[idx];
     if (r.offset === 0) {
       this.grid.selectIndex(idx);
       this.toast(`${r.message} – Zelle passt schon.`);
       return;
     }
-    this.setCell(idx, old + r.offset, 'Quick tune SOI');
+    this.setCell(idx, old + r.offset, petrol ? 'Quick tune Zündung' : 'Quick tune SOI');
     this.toast(`${r.message} → Zelle ${old.toFixed(spec.decimals)} → ${(old + r.offset).toFixed(spec.decimals)} °v.OT`);
   }
 
@@ -527,7 +552,7 @@ export class TuneScreen {
     }
     for (const tile of this.tiles) this.updateTile(tile.id, tile.v, s);
     if (s.qtProgress >= 0) {
-      this.toastEl.textContent = `Quick tune Spritzbeginn: misst ${Math.round(s.qtProgress * 100)} % – Hold und Gas halten`;
+      this.toastEl.textContent = `Quick tune ${s.petrol ? 'Zündung' : 'Spritzbeginn'}: misst ${Math.round(s.qtProgress * 100)} % – Hold und Gas halten`;
       this.toastEl.classList.add('on');
       this.toastUntil = now + 800;
     }
@@ -557,7 +582,14 @@ export class TuneScreen {
         if (s.injectorLimit) state = 'crit';
         break;
       case 'lambda':
-        if (run && s.lambda < 20) {
+        if (s.petrol) {
+          if (run && s.lambda < 20) {
+            val = s.lambda.toFixed(2);
+            const boosted = s.mapBarAbs > 1.1;
+            state = boosted && s.lambda > 1.0 ? 'crit' : boosted && s.lambda > s.lambdaTarget + 0.06 ? 'warn' : '';
+          }
+          sub = run && s.lambda < 20 ? `Soll ${s.lambdaTarget.toFixed(2)}` : s.overrunCut ? 'Schub: kein Sprit' : '–';
+        } else if (run && s.lambda < 20) {
           val = s.lambda.toFixed(2);
           sub = `Grenze ${s.lambdaMin < 20 ? s.lambdaMin.toFixed(2) : '–'}`;
           state = s.lambda < 1.05 ? 'crit' : s.lambda < 1.2 ? 'warn' : '';
@@ -565,22 +597,40 @@ export class TuneScreen {
         unit = 'λ';
         break;
       case 'boost':
+        if (s.petrol) {
+          // petrol: boost = charge pressure before the throttle (what the wastegate controls)
+          val = (s.chargeBarAbs - s.ambientMbar / 1000).toFixed(2);
+          unit = 'bar';
+          sub = `${s.chargeBarAbs.toFixed(2)} / ${(s.boostTargetBar + 1.01325).toFixed(2)} abs`;
+          state = s.boostProtect ? 'crit' : s.chargeBarAbs - 1.01325 > s.boostTargetBar + 0.2 ? 'warn' : '';
+          break;
+        }
         val = s.boostBar.toFixed(2);
         unit = 'bar';
         sub = `${s.mapBarAbs.toFixed(2)} / ${(s.boostTargetBar + 1.01325).toFixed(2)} abs`;
         state = s.boostProtect ? 'crit' : s.boostBar > s.boostTargetBar + 0.25 ? 'warn' : '';
         break;
       case 'soi':
+        if (s.petrol) {
+          // spark actually fired = map value − knock retard
+          val = (s.soiBtdc - s.knockRetardMax).toFixed(1);
+          unit = '°';
+          sub = s.knockRetardMax > 0.05 ? `Map ${s.soiBtdc.toFixed(1)} · KR −${s.knockRetardMax.toFixed(1)}` : 'v.OT';
+          state = s.knockRetardMax > 3 ? 'warn' : '';
+          break;
+        }
         val = s.soiBtdc.toFixed(1);
         unit = '°';
         sub = 'v.OT';
         break;
-      case 'egt':
+      case 'egt': {
+        const w = this.app.def.warnings.egtC;
         val = String(Math.round(s.egtC));
         unit = '°C';
-        state = s.egtProtect || s.egtC > 820 ? 'crit' : s.egtC > 780 ? 'warn' : '';
+        state = s.egtProtect || s.egtC > w[1] ? 'crit' : s.egtC > w[0] ? 'warn' : '';
         sub = s.egtProtect ? 'Schutz aktiv' : '';
         break;
+      }
       case 'vtg':
         val = String(Math.round((1 - s.vtgPos) * 100));
         unit = '% zu';
@@ -599,7 +649,15 @@ export class TuneScreen {
         val = run ? String(Math.round(s.pMaxBar)) : '–';
         unit = 'bar';
         sub = `${s.combRateMax.toFixed(1)} bar/°`;
-        state = s.pMaxBar > 185 || s.combRateMax > 12 ? 'crit' : s.pMaxBar > 175 || s.combRateMax > 10 ? 'warn' : '';
+        {
+          const w = this.app.def.warnings;
+          if (s.petrol) {
+            sub = s.knockLevel > 0.02 ? `Klopfen ${s.knockLevel.toFixed(2)}` : 'kein Klopfen';
+            state = s.pMaxBar > w.pMaxBar[1] || s.knockLevel > 0.35 ? 'crit' : s.pMaxBar > w.pMaxBar[0] || s.knockLevel > 0.1 ? 'warn' : '';
+          } else {
+            state = s.pMaxBar > w.pMaxBar[1] || s.combRateMax > w.pRiseBarPerDeg[1] ? 'crit' : s.pMaxBar > w.pMaxBar[0] || s.combRateMax > w.pRiseBarPerDeg[0] ? 'warn' : '';
+          }
+        }
         break;
       case 'duration':
         val = s.injDurationDeg.toFixed(1);
@@ -620,6 +678,39 @@ export class TuneScreen {
         val = this.app.def.turbo2 ? String(Math.round(s.turbo2Rpm / 1000)) : String(Math.round(s.eBoostRpm / 1000));
         unit = 'k/min';
         sub = `Reg ${Math.round(s.registerPct)} % · E ${Math.round(s.eBoostPct)} %`;
+        break;
+      case 'map':
+        val = s.mapBarAbs.toFixed(2);
+        unit = 'bar';
+        sub = s.petrol ? `Saugrohr abs · Lader ${s.chargeBarAbs.toFixed(2)}` : 'Saugrohr abs';
+        break;
+      case 'knock':
+        val = s.knockRetardMax.toFixed(1);
+        unit = '°';
+        sub = `Signal ${s.knockSignal.toFixed(2)} / ${s.knockThreshold.toFixed(2)}`;
+        state = s.knockLevel > 0.35 || s.knockRetardMax >= 12 ? 'crit' : s.knockRetardMax > 3 ? 'warn' : '';
+        break;
+      case 'duty':
+        val = String(Math.round(s.injDutyPct));
+        unit = '%';
+        sub = run ? `${s.pulseMs.toFixed(2)} ms · ${Math.round(s.injPressureBar)} bar` : '–';
+        state = s.injDutyPct > 98 ? 'crit' : s.injDutyPct > 90 ? 'warn' : '';
+        break;
+      case 'cltrim':
+        val = (s.clTrimPct >= 0 ? '+' : '') + s.clTrimPct.toFixed(1);
+        unit = '%';
+        sub = s.clActive ? 'Regelung aktiv' : 'offen (Steuerung)';
+        state = Math.abs(s.clTrimPct) > 15 ? 'warn' : '';
+        break;
+      case 'throttle':
+        val = s.throttlePct.toFixed(1);
+        unit = '%';
+        sub = s.revCut ? 'Begrenzer' : s.overrunCut ? 'Schubabschaltung' : `Pedal ${Math.round(s.pedalEffective)} %`;
+        break;
+      case 'wg':
+        val = String(Math.round((1 - s.vtgPos) * 100));
+        unit = '% zu';
+        sub = `Vorst. ${Math.round(s.wgDutyPct)} %${s.bovOpen > 0.3 ? ' · SUV offen' : ''}`;
         break;
       case 'pilot':
         val = s.pilotSepDeg.toFixed(1);
@@ -644,6 +735,8 @@ function limiterText(l: string): string {
     case 'governor': return 'Abregl';
     case 'cranking': return 'Start';
     case 'protect': return 'Schutz';
+    case 'rev': return 'Begrenzer';
+    case 'overrun': return 'Schub';
     default: return 'aus';
   }
 }
@@ -656,6 +749,8 @@ function quickTuneTitle(spec: TableSpec): string {
     case 'vtg-actual': return 'Zelle am Betriebspunkt auf die Stellung setzen, die der Regler gerade wirklich braucht';
     case 'duration-match': return 'Zelle so abgleichen, dass Ist-Menge = Wunsch-Menge';
     case 'soi-mbt': return 'Im Dyno-Hold 6 Spritzbeginne durchmessen (ca. 8 s) und den besten erlaubten nehmen';
+    case 've-lambda': return 'VE-Zelle am Betriebspunkt so korrigieren, dass das gemessene λ (inkl. Regelung) dem Soll entspricht';
+    case 'ign-mbt': return 'Im Dyno-Hold 6 Zündwinkel durchmessen (ca. 8 s) und den besten ohne Klopfen nehmen';
     default: return '';
   }
 }

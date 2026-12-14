@@ -39,6 +39,7 @@ export function synthConfigFor(def: EngineDefinition): SynthEngineConfig {
     turbo2RefRpm: def.turbo2 ? def.turbo2.refRpm : 1,
     eBoostBlades: def.eBooster ? def.eBooster.blades : 0,
     eBoostMaxRpm: def.eBooster ? def.eBooster.maxRpm : 1,
+    petrol: def.fuel === 'petrol',
     meshTeeth: dt ? [...(dt.meshTeeth ?? meshTeethOf(dt.gears))] : [11, 18, 25, 31, 35],
   };
 }

@@ -37,6 +37,8 @@ export function engineMaterials() {
     injector: std({ color: 0x8c8f94, metalness: 0.9, roughness: 0.35 }),
     connector: std({ color: 0x2a2d31, metalness: 0.05, roughness: 0.5 }),
     copper: std({ color: 0xb87333, metalness: 1, roughness: 0.35 }),
+    /** Zündkerzen-Isolator (Keramik) */
+    ceramic: std({ color: 0xe8e4da, metalness: 0, roughness: 0.35 }),
     /** Mehrlagen-Stahl-Zylinderkopfdichtung */
     gasket: std({ color: 0x2c3036, metalness: 0.8, roughness: 0.5 }),
     /** Ölmessstab-Griff */

@@ -34,6 +34,8 @@ export interface TestCellSettings {
   damage: boolean;
   /** roller dyno: shift with the clutch yourself ('manual') or the clutch works by itself ('auto') */
   shiftMode: ShiftMode;
+  /** petrol: octane of the fuel in the tank (ROZ) */
+  ron: number;
 }
 
 const TESTCELL_KEY = 'testcell';
@@ -99,7 +101,7 @@ export class AppController {
   readonly runs: RunManager;
   readonly logChannels: readonly LogChannel[];
   private lastMapName = '';
-  testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true, shiftMode: 'auto' };
+  testCell: TestCellSettings = { pMbar: 1013, tC: 20, norm: 'ewg', damage: true, shiftMode: 'auto', ron: 98 };
 
   constructor(def: EngineDefinition) {
     this.def = def;
@@ -266,6 +268,7 @@ export class AppController {
     this.send({ type: 'ambient', pMbar: t.pMbar, tC: t.tC });
     this.send({ type: 'damageEnabled', on: t.damage });
     this.send({ type: 'shiftMode', mode: t.shiftMode });
+    this.send({ type: 'ron', ron: t.ron ?? 98 });
   }
 
   private recordPull(s: SimSnapshot): void {

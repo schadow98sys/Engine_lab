@@ -25,7 +25,7 @@ function started(def: EngineDefinition): EngineSim {
 }
 
 describe('Phase 4a.1: diesel family plausibility', () => {
-  for (const def of PRESETS.filter((d) => !d.id.startsWith('vw-19'))) {
+  for (const def of PRESETS.filter((d) => d.fuel === 'diesel' && !d.id.startsWith('vw-19'))) {
     it(`${def.displayName}: idles stable, rated power and torque within ±6 %`, () => {
       const sim = started(def);
       expect(sim.runState).toBe('run');

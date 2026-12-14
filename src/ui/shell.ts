@@ -35,8 +35,10 @@ function lightHelp(id: WarningLightId, w: EngineDefinition['warnings']): string 
     case 'BOOST': return `Überladen (> ${w.overboostBar[0]} bar über Soll) oder Ladedruck-Begrenzung greift; rot = weit über der Begrenzung`;
     case 'PRESS': return `Spitzendruck gelb > ${w.pMaxBar[0]} / rot > ${w.pMaxBar[1]} bar, Druckanstieg gelb > ${w.pRiseBarPerDeg[0]} / rot > ${w.pRiseBarPerDeg[1]} bar/°KW`;
     case 'HOT': return `Kühlmittel gelb > ${w.coolantC[0]} / rot > ${w.coolantC[1]} °C, Öl gelb > ${w.oilC[0]} / rot > ${w.oilC[1]} °C`;
-    case 'LIMIT': return 'Abregler oder Schutzfunktion aktiv; rot = Turbo überdreht';
-    default: return 'Gibt es nur beim Benziner';
+    case 'LIMIT': return 'Abregler/Drehzahlbegrenzer oder Schutzfunktion aktiv; rot = Turbo überdreht';
+    case 'KNOCK': return 'Klopfregelung: gelb = nimmt mehr als 3° Zündung zurück, rot = am Anschlag (12°) oder starkes Klopfen';
+    case 'LEAN': return 'Gemisch: gelb = magerer als Soll unter Last oder λ > 1,2, rot = λ > 1,0 unter Ladedruck';
+    case 'FUEL': return 'Kraftstoffsystem: gelb = Düsen > 90 % Duty oder Raildruck bricht ein, rot = Düsen dauerhaft offen';
   }
 }
 

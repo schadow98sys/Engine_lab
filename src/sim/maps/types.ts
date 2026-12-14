@@ -5,7 +5,7 @@ import type { EngineDefinition } from '../../data/engines/types';
  * Werte liegen flach (row-major) vor: v[row * x.length + col].
  */
 
-export type AxisKind = 'rpm' | 'pedal' | 'mg' | 'air' | 'coolant' | 'map';
+export type AxisKind = 'rpm' | 'pedal' | 'mg' | 'air' | 'coolant' | 'map' | 'iat' | 'dmap' | 'boost';
 
 export interface AxisInfo {
   label: string;
@@ -23,13 +23,14 @@ export interface TableData {
   v: readonly number[];
 }
 
-export type TableGroup = 'FUEL' | 'TIMING' | 'BOOST' | 'EMISSION' | 'START / IDLE' | 'IGNITION' | 'IDLE';
+export type TableGroup = 'FUEL' | 'TIMING' | 'BOOST' | 'EMISSION' | 'START / IDLE' | 'IGNITION' | 'IDLE' | 'LIMITS';
 
 /** Live-Kacheln über dem Grid (alle Werte aus der Simulation). */
-export type TileId = 'rpm' | 'boost' | 'lambda' | 'soi' | 'mg' | 'egt' | 'vtg' | 'egr' | 'air' | 'pmax' | 'duration' | 'coolant' | 'pedal' | 'pilot' | 'rail' | 'charge';
+export type TileId = 'rpm' | 'boost' | 'lambda' | 'soi' | 'mg' | 'egt' | 'vtg' | 'egr' | 'air' | 'pmax' | 'duration' | 'coolant' | 'pedal' | 'pilot' | 'rail' | 'charge'
+  | 'map' | 'knock' | 'duty' | 'cltrim' | 'throttle' | 'wg';
 
 /** Werkzeuge, die mit echten Messungen arbeiten. */
-export type QuickTuneKind = 'soi-mbt' | 'vtg-actual' | 'lambda' | 'duration-match';
+export type QuickTuneKind = 'soi-mbt' | 'vtg-actual' | 'lambda' | 'duration-match' | 've-lambda' | 'ign-mbt';
 
 export interface TableSpec {
   id: string;

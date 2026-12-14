@@ -171,6 +171,9 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
     case 'shiftMode':
       sim.setShiftMode(m.mode);
       break;
+    case 'ron':
+      sim.setRon(m.ron);
+      break;
     case 'pullGear':
       sim.setPullGear(m.gear);
       break;
@@ -227,7 +230,7 @@ self.onmessage = (ev: MessageEvent<MainToWorker>) => {
     case 'soiSearch': {
       const err = sim.soiSearch.start(sim);
       if (err) {
-        const msg: WorkerToMain = { type: 'soiResult', result: { ok: false, message: err, offset: 0, rpm: 0, mg: 0, points: [] }, error: err };
+        const msg: WorkerToMain = { type: 'soiResult', result: { ok: false, message: err, offset: 0, rpm: 0, mg: 0, map: 1, points: [] }, error: err };
         self.postMessage(msg);
       }
       break;
