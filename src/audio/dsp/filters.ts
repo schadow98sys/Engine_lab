@@ -67,6 +67,32 @@ export class Biquad {
     return this;
   }
 
+  /** RBJ low shelf (slope 1) */
+  lowshelf(f: number, gainDb: number): this {
+    return this.shelf(f, gainDb, false);
+  }
+
+  /** RBJ high shelf (slope 1) */
+  highshelf(f: number, gainDb: number): this {
+    return this.shelf(f, gainDb, true);
+  }
+
+  private shelf(f: number, gainDb: number, high: boolean): this {
+    const A = Math.pow(10, gainDb / 40);
+    const w = (2 * Math.PI * Math.min(f, this.sr * 0.45)) / this.sr;
+    const c = Math.cos(w);
+    const al = (Math.sin(w) / 2) * Math.SQRT2;
+    const sq = 2 * Math.sqrt(A) * al;
+    const sg = high ? -1 : 1;
+    const a0 = A + 1 + sg * (A - 1) * c + sq;
+    this.b0 = (A * (A + 1 - sg * (A - 1) * c + sq)) / a0;
+    this.b1 = (sg * 2 * A * (A - 1 - sg * (A + 1) * c)) / a0;
+    this.b2 = (A * (A + 1 - sg * (A - 1) * c - sq)) / a0;
+    this.a1 = (-sg * 2 * (A - 1 + sg * (A + 1) * c)) / a0;
+    this.a2 = (A + 1 + sg * (A - 1) * c - sq) / a0;
+    return this;
+  }
+
   process(x: number): number {
     const y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2;
     this.x2 = this.x1;
