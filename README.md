@@ -94,6 +94,20 @@ Live: https://schadow98sys.github.io/Engine_lab/ (nach jedem Push auf `main`, si
 - quattro-Motoren stehen auf einer **Allrad-Rolle** (Längsmotor, Kardanwelle, vier Rollen; View schaltet zwischen Übersicht, Seite, oben).
 - Klang: Zündfrequenz folgt Zylinderzahl und Zündfolge (R4 2. Ordnung, V6 3., V8 4.), V-Motoren haben zwei Krümmer-Bänke, Kette surrt anders als Zahnriemen, PD und VP44 nageln härter als Common Rail, Piezo am weichsten, beim V8 pfeifen zwei Turbos plus der E-Verdichter. Hörproben (offline aus derselben DSP gerendert): `sound-<motor>.wav` im Projektordner `engine-lab/phase4a/`.
 
+### Benziner (Phase 4b.1)
+
+| Motor | Gemisch | Aufladung | Serie | Getriebe / Auto |
+|---|---|---|---|---|
+| 1.8 T 20V R4 (AUQ) | Saugrohreinspritzung, 5 Ventile/Zyl. | K03s-artig, Wastegate + Schubumluftventil | 180 PS / 235 Nm (Sim: 181 / 237) | 6-Gang 02M, Golf IV GTI, Front |
+| 2.0 TFSI R4 (EA113) | Direkteinspritzung, 110 bar | K03-artig, Wastegate + Schubumluftventil | 200 PS / 280 Nm (Sim: 205 / 271) | 6-Gang 02Q, Golf V GTI, Front |
+
+- Ottomotor-Physik: **Drosselklappe** + Saugrohr (Unterdruck im Leerlauf, Kachel MAP), **Zündung** mit Brenndauer (früh = mehr Druck, spät = heißes Abgas), **Klopfmodell** (Selbstzündung im Endgas, hängt an Zündung, Ladedruck, Ansaugtemperatur und Oktanzahl), **Wastegate**-Regler, **Schubumluftventil** (Pssh beim Gaswegnehmen), Schubabschaltung.
+- **Klopfregelung**: Klopfsensor (Kachel/Log „Knock“) nimmt Zündung zurück; heftiges Klopfen setzt Kolben/Ringen zu (Schadensmodell). Leuchten **KNOCK**, **LEAN** (zu mager unter Last), **FUEL** (Einspritzung am Limit).
+- **Oktanzahl** in Settings → Prüfstand: ROZ 91/95/98/102 (Standard 98). Mit 91 klopft die Serien-Zündung früher, die Klopfregelung nimmt mehr zurück.
+- Tune-Tabellen für Benziner: Fuel VE, Lambda-Soll, Warmlauf, Startmenge, Beschleunigungsanreicherung, **Zündung**, IAT-Zündkorrektur, Klopfschwelle, Schließzeit, **Schub-Zündung** (früh = kein Knallen, sehr spät + Schubabschaltung aus = Nachverbrennung / Knallen), Ladedruck-Soll, **Wastegate-Duty**, Ladedruck-Begrenzung, Fahrpedal → Drosselklappe, Leerlauf, Drehzahlbegrenzer, Schubabschaltung. Quick tune kann **VE → Lambda** und **Zündung auf MBT** (bis kurz vor Klopfen) in der Zelle messen.
+- Klang: Benziner weicher und höher als Diesel, Begrenzer, Pssh vom Schubumluftventil, Klopfen als helles Klingeln, TFSI tickert leise von den Injektoren, Knallen nur mit Schub-Map. Hörproben: `sound-<motor>.wav` im Projektordner `engine-lab/phase4b/`.
+- 3D: Zündspulen statt Glühkerzen, Drosselklappe + Schubumluftventil statt AGR, Hochdruckpumpe + Rail beim TFSI, 3 Einlassventile beim 20V.
+
 Desktop-Tasten: `k` Zündung, `s` Start/Stop, `↑/↓` Gas ±10 %, Leertaste Vollgas/Leerlauf. Rolle: `e` hoch, `q` runter, `n` Neutral, `c` halten = Kupplung treten.
 
 iPhone: In Safari öffnen → Teilen → „Zum Home-Bildschirm“ → von dort starten = Vollbild im Querformat.
@@ -133,8 +147,9 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [x] Phase 3: Logs, Dyno-Sheet, Warnleuchten, Schadensmodell.
 - [x] Phase 3b: Getriebe (5-Gang, Kupplung) + Rollenprüfstand (Radleistung, Pull im Gang).
 - [x] Phase 4a.1: Diesel-Familie (2.0 TDI R4, 2.5 TDI V6, 3.0 TDI V6, 4.0 TDI V8), Garage, Motorzustand (Verschleiß/Stunden/km/Öl).
-- [ ] Phase 4a.2: Motor-Builder (Reihe + V, Diesel).
-- [ ] Phase 4b: Benziner-Basis (1.8T 20V, 2.0 R4 Turbo DI, 2.5 R5 Turbo, 3.0 R6 Turbo, 1.0 R3 Turbo).
+- [x] Phase 4b.1: Ottomotor-Physik, Benzin-ECU, 1.8 T 20V + 2.0 TFSI.
+- [ ] Phase 4b.2: 2.5 R5 Turbo, 3.0 R6 Turbo (Heck-Rolle), 1.0 R3 Turbo.
+- [ ] Builder (Diesel + Benziner) nach Phase 4b.
 - [ ] Phase 4c: Exoten (Boxer-4, Boxer-6, V8 Crossplane/Flatplane/Twin-Turbo, V10, V12, Wankel, Motorrad-R4, Einzylinder, V2).
 - [ ] Phase 5: Service (Wartung + Diagnose).
 - [ ] Phase 6: Sample-Schicht, Sound Lab, Hörpositionen.
@@ -150,7 +165,7 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] Turbo-Kennfelder sind vereinfacht (Druckverhältnis aus Wellendrehzahl, keine Pumpgrenze).
 
 ### Offene Punkte aus Phase 2
-- [ ] Benziner-Tabellen sind als Struktur da (`src/sim/maps/petrol-tables.ts`), kommen aber erst mit einem Benzin-Motor (Phase 4b) ins UI.
+- [x] Benziner-Tabellen sind mit Phase 4b.1 im UI.
 - [ ] „Apply learn“ gibt es nur für die VTG-Vorsteuerung. Leerlauf-Lernen fällt weg, weil die Leerlauf-Tabelle eine Solldrehzahl ist (der Regler gleicht selbst aus).
 - [ ] Rauch-abhängiger Klang (Ruß bei zu fett) ist nicht modelliert; zu fett sieht man an λ, Trübung, SMOKE-Leuchte und Rauch im 3D.
 - [ ] Liegt der Ladedruck-Sollwert über dem, was der Lader schafft, pendelt der Ladedruckschutz (Leuchte BOOST) – physikalisch so gewollt, aber etwas nervös.
@@ -181,4 +196,13 @@ Einmalig nötig: Repo → **Settings → Pages → Source: „GitHub Actions“*
 - [ ] Klang der neuen Motoren nur per Messung geprüft (Ordnungen, Nagelhärte, keine Klicks), **nicht nach Gehör** mit echten Aufnahmen abgestimmt.
 - [ ] Überdrehzahl des zweiten Turbos und des E-Verdichters steckt noch nicht im Schadensmodell (nur der Haupt-Turbo).
 - [ ] 3D: V6/V8 und 2.0 CR sind prozedural und vereinfacht (z. B. keine Ladeluftstrecke zum V8-Plenum, Rail beim V-Motor nur angedeutet). Allrad-Rolle zeigt Reifen auf je einer Rolle, Hinterachse liegt im Raum außerhalb des Schattenbereichs.
-- [ ] Builder (eigene Motoren) kommt in Phase 4a.2.
+- [ ] Builder (eigene Motoren) kommt nach Phase 4b (Diesel + Benziner).
+
+### Offene Punkte aus Phase 4b.1
+- [ ] **Leerlauf-EGT** der Benziner ~670 °C, echt eher 450–550 °C (Wärmeverlust im Krümmer stark vereinfacht). Volllast ~830–870 °C passt.
+- [ ] Nach dem Warmstart kurzer Drehzahl-Einbruch (~730 rpm) bevor die Leerlaufregelung fängt.
+- [ ] Kein **Verdichterpumpen**/Turboflattern, wenn man das Schubumluftventil wegmappt – kommt mit Phase 6 (Sound) bzw. später.
+- [ ] Klopfschäden gehen recht schnell (~10 s heftiges Dauerklopfen bis Kolben/Ringe merklich leiden) – eher streng, wird nach Feedback angepasst.
+- [ ] Benziner-Klang nur per Messung geprüft (Ordnungen, keine Klicks), **nicht nach Gehör** mit echten Aufnahmen abgestimmt.
+- [ ] 3D-Benzinerteile vereinfacht (Ansaugbrücke/Ladeluftstrecke nur angedeutet, keine Ölwanne-Unterschiede).
+- [ ] Kein E85/Flex-Fuel (später), Lambda-Sonde nur Breitband (keine Sprungsonde, wie besprochen).

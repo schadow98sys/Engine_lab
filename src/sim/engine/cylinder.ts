@@ -402,6 +402,8 @@ export class Cylinder {
       // what still burns in the manifold heats the exhaust (late timing = hot EGT, pops)
       if (afterburn > 0) tExh += (afterburn * plan.qMain * 0.6) / (this.m * 1150);
     }
+    // overrun/motoring: expanded cold air is warmed back up by the port and manifold walls
+    if (tExh < ctx.wallTempK) tExh = ctx.wallTempK;
     r.knock = this.knockI;
     r.afterburn = afterburn;
     r.ignBtdc = this.ignUsed;
