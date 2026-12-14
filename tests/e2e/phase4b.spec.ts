@@ -37,7 +37,7 @@ test('Benziner: 1.8 T laden, Leerlauf mit Unterdruck, Ladedruck, Schubumluft, Tu
   await page.goto('/');
   await boot(page);
   await page.click('.nav-item[data-screen=garage]');
-  await expect(page.locator('.g-card')).toHaveCount(7);
+  await expect(page.locator('.g-card')).toHaveCount(10);
   await expect(page.locator('.g-card[data-slot="vw-18t-20v-180"]')).toContainText('Saugrohr');
   await expect(page.locator('.g-card[data-slot="vw-20-tfsi-200"]')).toContainText('Direkteinspritzung');
   await page.screenshot({ path: `${SHOTS}/01-garage.png` });

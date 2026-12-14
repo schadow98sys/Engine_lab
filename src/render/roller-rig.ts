@@ -38,6 +38,9 @@ export class RollerRig {
     this.rollerRatio = rw / rr;
     this.finalDrive = spec.finalDrive;
     const awd = spec.drive === 'awd';
+    const rwd = spec.drive === 'rwd';
+    // transverse (front-drive base, Haldex quattro) or longitudinal (Audi quattro, BMW rear drive)
+    const longitudinal = spec.mount ? spec.mount === 'longitudinal' : spec.drive === 'awd' || rwd;
     // roller top sits 0.1 m above the floor, the tyre stands on it → axle at crank height
     const rollerTop = floorY + 0.1;
     const axleY = rollerTop + rw;
@@ -94,7 +97,7 @@ export class RollerRig {
       }
       return g;
     };
-    if (!awd) {
+    if (!longitudinal) {
       const statics = new THREE.Group();
       // --- clutch bell (continues the engine's bell flange at x ≈ −0.28) ---
       const bell = new THREE.Group();
@@ -152,15 +155,72 @@ export class RollerRig {
         this.object.add(r);
         this.rollers.push(r);
       }
+      if (awd) {
+        // ---- transverse quattro (Haldex, e.g. TT RS): angle drive at the gearbox → propshaft → rear diff ----
+        const wb = spec.wheelbase ?? 2.5;
+        const rearZ = AXLE_Z - wb;
+        const cx = (LEFT_X + RIGHT_X) / 2;
+        const rs = new THREE.Group();
+        const ptu = new THREE.Group();
+        ptu.name = 'gearbox';
+        // angle drive (PTU) next to the differential, rear diff with the Haldex coupling in front of it
+        ptu.add(mesh(rbox(0.16, 0.16, 0.2, 0.04, 3), caseMat, [cx, axleY - 0.02, AXLE_Z - 0.12]));
+        ptu.add(mesh(lathe([[0, -0.1], [0.12, -0.1], [0.14, -0.02], [0.12, 0.07], [0.05, 0.11], [0, 0.11]], 32).rotateX(Math.PI / 2), caseMat, [cx, axleY, rearZ + 0.02]));
+        ptu.add(mesh(cylX(0.07, 0.34, 24), caseMat, [cx, axleY, rearZ]));
+        ptu.add(mesh(rbox(0.12, 0.12, 0.14, 0.03, 3), caseMat, [cx, axleY - 0.01, rearZ + 0.2]));
+        rs.add(ptu);
+        for (const x of [LEFT_X, RIGHT_X]) {
+          const len = 0.62;
+          for (const dz of [-1, 1]) rs.add(mesh(rbox(len + 0.12, 0.03, 0.06, 0.008, 2), plate, [x, floorY + 0.012, rearZ + dz * (rr + 0.05)]));
+          for (const dx of [-1, 1]) rs.add(mesh(rbox(0.06, 0.03, 2 * rr + 0.16, 0.008, 2), plate, [x + dx * (len / 2 + 0.03), floorY + 0.012, rearZ]));
+          for (const dx of [-1, 1]) rs.add(mesh(rbox(0.05, 0.12, 0.12, 0.01, 2), dark, [x + dx * (len / 2 + 0.03), floorY + 0.06, rearZ]));
+          rs.add(mesh(rbox(len + 0.2, 0.004, 0.02, 0.002, 1), yellow, [x, floorY + 0.03, rearZ - rr - 0.09]));
+        }
+        mergeStatic(rs, (o) => o === ptu);
+        this.object.add(rs);
+        const tw = spec.tyreWidth ?? 0.225;
+        const rearParts = [wheel(LEFT_X, -1, tw), wheel(RIGHT_X, 1, tw), shaft(LEFT_X + 0.1, cx - 0.17), shaft(cx + 0.17, RIGHT_X - 0.1)];
+        for (const p of rearParts) {
+          p.position.z = rearZ;
+          this.object.add(p);
+          this.spinning.push(p);
+        }
+        for (const x of [LEFT_X, RIGHT_X]) {
+          const r = new THREE.Group();
+          r.position.set(x, rollerTop - rr, rearZ);
+          r.add(mesh(cylX(rr, 0.6, 64), rollerMat));
+          r.add(instanced(rbox(0.6, 0.006, 0.01, 0.002, 1), dark, Array.from({ length: 16 }, (_, i) => {
+            const a = (i / 16) * Math.PI * 2;
+            return { p: [0, Math.cos(a) * rr, Math.sin(a) * rr] as V3, r: [a, 0, 0] as V3 };
+          })));
+          this.object.add(r);
+          this.rollers.push(r);
+        }
+        // propshaft along Z (outer group turns the axis, inner spins about its own X like the others)
+        const z0 = AXLE_Z - 0.22;
+        const z1 = rearZ + 0.27;
+        const outer = new THREE.Group();
+        outer.position.set(cx, axleY - 0.02, (z0 + z1) / 2);
+        outer.rotation.y = Math.PI / 2;
+        const prop = new THREE.Group();
+        const plen = z0 - z1;
+        prop.add(mesh(cylX(0.03, plen - 0.1, 20), steel));
+        for (const sx of [-1, 1]) prop.add(mesh(cylX(0.042, 0.05, 16), dark, [sx * (plen / 2 - 0.03), 0, 0]));
+        prop.add(mesh(cylX(0.048, 0.04, 20), rubber, [0, 0, 0]));
+        outer.add(prop);
+        this.object.add(outer);
+        this.props.push(prop);
+      }
     } else {
       // ---- longitudinal quattro (Audi): bell → front diff → gearbox → propshaft → rear diff ----
       const track = spec.track ?? 1.6;
       const wb = spec.wheelbase ?? 2.8;
       const tw = spec.tyreWidth ?? 0.225;
       const bellX = flywheelX - 0.03;
-      const frontX = bellX - 0.24;
+      // Audi: front diff behind the clutch, engine ahead of the axle. BMW: engine behind the front axle.
+      const frontX = rwd ? flywheelX + 0.62 : bellX - 0.24;
       const rearX = frontX - wb;
-      const boxEnd = bellX - 0.92;
+      const boxEnd = rwd ? bellX - 0.78 : bellX - 0.92;
       const half = track / 2;
       const statics = new THREE.Group();
       const bell = new THREE.Group();
@@ -171,12 +231,15 @@ export class RollerRig {
       const box = new THREE.Group();
       box.name = 'gearbox';
       // front differential sits right behind the clutch, the gear set behind it (Audi layout)
-      box.add(mesh(rbox(0.24, 0.3, 0.34, 0.06, 4), caseMat, [frontX, axleY - 0.02, 0]));
-      box.add(mesh(cylX(0.13, 0.3, 36), caseMat, [frontX, axleY, 0]).rotateY(Math.PI / 2));
+      if (!rwd) {
+        box.add(mesh(rbox(0.24, 0.3, 0.34, 0.06, 4), caseMat, [frontX, axleY - 0.02, 0]));
+        box.add(mesh(cylX(0.13, 0.3, 36), caseMat, [frontX, axleY, 0]).rotateY(Math.PI / 2));
+      }
       const gl = bellX - 0.13 - (boxEnd + 0.06);
       box.add(mesh(rbox(gl, 0.24, 0.22, 0.06, 4), caseMat, [boxEnd + 0.06 + gl / 2, -0.02, 0]));
       box.add(instanced(rbox(0.012, 0.25, 0.23, 0.004, 1), caseMat, [0.2, 0.4, 0.6].map((f) => ({ p: [boxEnd + 0.06 + gl * f, -0.02, 0] as V3 }))));
-      box.add(mesh(rbox(0.1, 0.17, 0.17, 0.04, 3), caseMat, [boxEnd + 0.06, -0.02, 0])); // centre diff / transfer
+      if (!rwd) box.add(mesh(rbox(0.1, 0.17, 0.17, 0.04, 3), caseMat, [boxEnd + 0.06, -0.02, 0])); // centre diff / transfer
+      else box.add(mesh(rbox(0.08, 0.13, 0.13, 0.03, 3), caseMat, [boxEnd + 0.05, -0.02, 0])); // output flange housing
       box.add(mesh(cylX(0.012, 0.14, 12), steel, [boxEnd + 0.3, 0.13, 0]));
       box.add(mesh(rbox(0.03, 0.06, 0.03, 0.008, 2), dark, [boxEnd + 0.24, 0.12, 0]));
       // rear differential housing
@@ -187,8 +250,15 @@ export class RollerRig {
         const a = (i / 10) * Math.PI * 2;
         return { p: [bellX - 0.007, Math.cos(a) * 0.217, Math.sin(a) * 0.217] as V3 };
       })));
-      // roller pits: one roller set per wheel, drums along the axle (Z)
-      for (const x of [frontX, rearX]) {
+      // roller pits: one roller set per wheel, drums along the axle (Z); rear drive: front wheels on blocks
+      if (rwd) {
+        for (const zs of [-1, 1]) {
+          statics.add(mesh(rbox(0.5, 0.1, tw + 0.12, 0.012, 2), plate, [frontX, floorY + 0.05, zs * half]));
+          statics.add(mesh(rbox(0.06, 0.08, tw + 0.08, 0.01, 2), yellow, [frontX + rw * 0.75, floorY + 0.14, zs * half]));
+          statics.add(mesh(rbox(0.06, 0.08, tw + 0.08, 0.01, 2), yellow, [frontX - rw * 0.75, floorY + 0.14, zs * half]));
+        }
+      }
+      for (const x of rwd ? [rearX] : [frontX, rearX]) {
         for (const zs of [-1, 1]) {
           const z = zs * half;
           const len = 0.6;
@@ -211,7 +281,17 @@ export class RollerRig {
         this.object.add(outer);
         this.spinning.push(inner);
       };
-      for (const x of [frontX, rearX]) {
+      if (rwd) {
+        // front wheels stand still on their blocks (not driven, no shafts)
+        for (const zs of [-1, 1]) {
+          const outer = new THREE.Group();
+          outer.position.set(frontX, axleY, zs * half);
+          outer.rotation.y = -Math.PI / 2;
+          outer.add(wheel(0, zs, spec.frontTyreWidth ?? tw));
+          this.object.add(outer);
+        }
+      }
+      for (const x of rwd ? [rearX] : [frontX, rearX]) {
         for (const zs of [-1, 1]) {
           turned(wheel(0, zs, tw), x, zs * half);
           const sh = shaft(0.17, half - 0.1);

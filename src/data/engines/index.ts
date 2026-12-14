@@ -6,9 +6,12 @@ import { VW_19_TDI_PD } from './vw-19-tdi-pd';
 import { VW_20_TDI_CR } from './vw-20-tdi-cr';
 import { VW_18T_20V } from './vw-18t-20v';
 import { VW_20_TFSI } from './vw-20-tfsi';
+import { AUDI_25_TFSI_R5 } from './audi-25-tfsi-r5';
+import { BMW_30_N55_R6 } from './bmw-30-n55-r6';
+import { VW_10_TSI_R3 } from './vw-10-tsi-r3';
 
 /** All preset engines (read-only). Order = order in the garage's "new slot" list. */
-export const PRESETS: readonly EngineDefinition[] = [VW_19_TDI_PD, VW_20_TDI_CR, AUDI_25_TDI_V6, AUDI_30_TDI_V6, AUDI_40_TDI_V8, VW_18T_20V, VW_20_TFSI];
+export const PRESETS: readonly EngineDefinition[] = [VW_19_TDI_PD, VW_20_TDI_CR, AUDI_25_TDI_V6, AUDI_30_TDI_V6, AUDI_40_TDI_V8, VW_18T_20V, VW_20_TFSI, AUDI_25_TFSI_R5, BMW_30_N55_R6, VW_10_TSI_R3];
 
 export const DEFAULT_PRESET_ID = VW_19_TDI_PD.id;
 

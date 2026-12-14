@@ -242,12 +242,19 @@ export interface DrivetrainSpec {
   drivenAxleShare: number;
   /** electronic top-speed limiter (km/h), e.g. 250 for the SQ7 */
   speedLimitKmh?: number;
-  /** front-wheel drive (one roller set) or quattro (both axles on rollers) */
-  drive?: 'fwd' | 'awd';
+  /** front-wheel drive (one roller set), quattro (both axles on rollers) or rear-wheel drive (rear axle only) */
+  drive?: 'fwd' | 'awd' | 'rwd';
+  /**
+   * engine mounting: 'transverse' (front-drive base, Haldex quattro with a propshaft to the rear) or
+   * 'longitudinal' (Audi quattro / BMW rear drive). Default: transverse for fwd, longitudinal otherwise.
+   */
+  mount?: 'transverse' | 'longitudinal';
   /** vehicle geometry for the 3D roller dyno (m): wheelbase, track, tyre width */
   wheelbase?: number;
   track?: number;
   tyreWidth?: number;
+  /** front tyre width when it differs (staggered, e.g. BMW); rear drive shows the front wheels too */
+  frontTyreWidth?: number;
   /**
    * manual (clutch pedal + shift modes) or automatic (torque converter lock-up acts as the clutch,
    * shifting always like "ohne Kupplung"; a real shift program comes later)
