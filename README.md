@@ -117,6 +117,7 @@ Florian: „klingt wie ein Spielzeugmotor, beim Ausrollen zischt es wie ein Reif
 - Schubumluftventil: kurzes Pssh beim Gaswegnehmen, danach Ruhe (vorher zischte es den ganzen Schub lang).
 - Nageln, PD-Ticken (ohne Sprit fast still), Zahnriemen-/Ventilgeräusche deutlich leiser und tiefer.
 - Hörproben: `sound-<motor>.wav` im Projektordner `engine-lab/sound-v2/`.
+- **Nachtrag mit echter Aufnahme** (Florians 1.9 TDI, Handy im Innenraum, Leerlauf ~945 rpm + Beschleunigen bis ~2500): Die echte Aufnahme ist breitbandig (1–16 kHz nur 5–10 dB unter dem Bass) und voller Halbordnungen (jeder Zylinder nagelt anders). Die Synthese war nach der ersten Überarbeitung 10–25 dB zu dunkel. Jetzt: Nageln wieder kräftiger und breiter, jeder Zylinder nagelt verschieden stark und leicht versetzt, Verbrennungsrauschen unter Last, Höhenabsenkung fast weg. Leerlauf-Bänder liegen jetzt meist innerhalb von ~5 dB der Aufnahme. Halbordnungen sind noch ~10–20 dB schwächer als echt. Hörproben: `engine-lab/sound-v3/`.
 
 Desktop-Tasten: `k` Zündung, `s` Start/Stop, `↑/↓` Gas ±10 %, Leertaste Vollgas/Leerlauf. Rolle: `e` hoch, `q` runter, `n` Neutral, `c` halten = Kupplung treten.
 

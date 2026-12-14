@@ -138,6 +138,11 @@ export class EngineSynth {
   // fixed per-cylinder differences (real engines are never perfectly even → half orders, "lumpy")
   private readonly cylGain = new Float64Array(MAX_CYL);
   private readonly cylDeg = new Float64Array(MAX_CYL);
+  private readonly cylNail = new Float64Array(MAX_CYL);
+  // combustion roar: broadband noise burst of every combustion (grows with load)
+  private readonly roarHp: Biquad;
+  private readonly roarLp: Biquad;
+  private roarEnv = 0;
 
   // diesel knock (modal block resonances)
   private readonly nailRes: Resonator[] = [];
@@ -276,19 +281,24 @@ export class EngineSynth {
     this.mufflerBody = new Biquad(sr);
     this.mufflerScoop = new Biquad(sr).peaking(1100, 1.2, -4);
     this.radiationHp = new Biquad(sr).highpass(28, 0.7);
-    this.bodyShelf = new Biquad(sr).lowshelf(180, 5);
-    this.airShelf = new Biquad(sr).highshelf(1800, -7);
+    this.bodyShelf = new Biquad(sr).lowshelf(180, 2);
+    this.roarHp = new Biquad(sr).highpass(280, 0.6);
+    this.roarLp = new Biquad(sr).lowpass(7000, 0.6);
+    this.airShelf = new Biquad(sr).highshelf(1800, -2);
     this.thumpLp = new Biquad(sr).lowpass(260, 0.8);
     this.thumpLp2 = new Biquad(sr).lowpass(420, 0.6);
     const rnd = new Noise(4242);
     for (let i = 0; i < MAX_CYL; i++) {
       this.cylGain[i] = 1 + 0.08 * rnd.next();
-      this.cylDeg[i] = 1.5 * rnd.next();
+      this.cylDeg[i] = 3.5 * rnd.next();
+      // injector/compression spread: each cylinder knocks a bit differently (real recordings show
+      // strong half orders up to the 12th order at diesel idle)
+      this.cylNail[i] = 1 + 0.6 * rnd.next();
     }
 
-    const nailModes: [number, number][] = [[950, 0.007], [1550, 0.006], [2300, 0.004], [3300, 0.0025], [4600, 0.0012]];
+    const nailModes: [number, number][] = [[950, 0.007], [1550, 0.006], [2300, 0.0045], [3300, 0.003], [4600, 0.002], [6400, 0.0012]];
     for (const [f, d] of nailModes) this.nailRes.push(new Resonator(sr).set(f, d));
-    this.nailBurstHp = new Biquad(sr).bandpass(1800, 0.9);
+    this.nailBurstHp = new Biquad(sr).highpass(1200, 0.6);
 
     this.tickRes.push(new Resonator(sr).set(5200, 0.001), new Resonator(sr).set(2700, 0.0022));
     this.tickBp = new Biquad(sr).bandpass(3800, 1.5);
@@ -527,9 +537,10 @@ export class EngineSynth {
         if (running && fr[AF.MG] > 0.3 && fr[AF.MISFIRE + c] < 0.5 && crossed(prev, phi, nailDeg)) {
           const rate = fr[AF.COMB_RATE + c];
           const x = Math.max(0, (rate - 1.0) / 6);
-          const a = this.hardness * Math.pow(Math.min(x, 1.6), 0.6) * (0.85 + 0.3 * Math.abs(this.noise2.next()));
+          const a = this.hardness * this.cylNail[c] * Math.pow(Math.min(x, 1.6), 0.6) * (0.75 + 0.5 * Math.abs(this.noise2.next()));
           this.nailExc += a;
-          this.nailBurst = 0.001 * sr;
+          this.roarEnv += (0.25 + 0.75 * load) * this.cylNail[c] * Math.min(1.5, 0.5 + x);
+          this.nailBurst = 0.0018 * sr;
           this.nailBurstAmp = a * 0.5;
         }
         if (this.hardness > 1.2 && crossed(prev, phi, tickDeg)) {
@@ -608,7 +619,12 @@ export class EngineSynth {
         this.nailBurst--;
         nailIn = this.noise.next() * this.nailBurstAmp;
       } else nailIn = 0;
-      nail = (nail * 0.3 + this.nailBurstHp.process(nailIn) * 0.35) * 0.3;
+      nail = (nail * 0.35 + this.nailBurstHp.process(nailIn) * 0.6) * 0.4;
+      // combustion roar (~5 ms per firing), part of the diesel's broadband rattle under load
+      if (this.roarEnv > 1e-5) {
+        nail += this.roarLp.process(this.roarHp.process(this.noise2.next())) * this.roarEnv * 0.1 * this.hardness;
+        this.roarEnv *= 1 - 200 / sr;
+      } else this.roarLp.process(this.roarHp.process(0));
 
       // --- unit injector tick ---
       let tick = this.tickRes[0].process(this.tickExc) * 0.6 + this.tickRes[1].process(this.tickExc) * 0.4;
