@@ -1,5 +1,6 @@
 import { PRESETS, presetById, DEFAULT_PRESET_ID, CUSTOM_BASE_ID } from '../data/engines';
 import { BUILD_SPEC_VERSION, type SlotBuild } from '../data/engines/builder/spec';
+import { analyze, canBuild } from '../data/engines/builder/validate';
 import { deleteRecordsOf, deleteSetting, loadSetting, saveSetting } from './storage';
 
 /** One engine in the garage. Maps, runs, logs, damage and engine state are stored under its id. */
@@ -238,6 +239,15 @@ export function validateSlotImport(raw: unknown): SlotExport {
   if (o.schema !== 1) throw new Error(`Version ${String(o.schema)} wird nicht unterstützt.`);
   const custom = o.baseId === CUSTOM_BASE_ID;
   if (custom && !validBuild(o.build)) throw new Error('Die Bauanleitung des Eigenbaus fehlt oder ist kaputt.');
+  if (custom) {
+    let ok = false;
+    try {
+      ok = canBuild(analyze(o.build!.spec).issues);
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new Error('Der Eigenbau in der Datei lässt sich so nicht bauen (rote Punkte im Builder).');
+  }
   if (typeof o.baseId !== 'string' || (!custom && !presetById(o.baseId))) throw new Error(`Unbekannter Motor "${String(o.baseId)}".`);
   if (!o.data || typeof o.data !== 'object') throw new Error('Daten fehlen.');
   const name = typeof o.name === 'string' && o.name.trim() ? o.name.trim().slice(0, 32) : custom ? o.build!.spec.name : presetById(o.baseId)!.displayName;
