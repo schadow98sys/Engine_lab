@@ -1,7 +1,7 @@
 import type { EngineDefinition } from '../../data/engines/types';
 import { AMB, AFR_STOICH_DIESEL, LHV_DIESEL, R_AIR } from '../constants';
 import { CombustionPlan, ignitionDelayMs } from './combustion';
-import { degPerMs as degPerMsOf, injPressure } from './injection';
+import { degPerMs as degPerMsOf } from './injection';
 import type { CrankGeometry } from './geometry';
 
 /** Inputs a cylinder needs from the rest of the engine for one step. */
@@ -21,6 +21,8 @@ export interface CylinderContext {
   pilotSepDeg: number;
   /** EGR mass fraction 0..0.5 */
   egr: number;
+  /** injection pressure the injector sees (bar), from the ECU (PD/VP pump model or CR rail) */
+  injPressureBar: number;
   wallTempK: number;
   /** below this compression temperature the fuel does not ignite */
   misfireTempK: number;
@@ -191,7 +193,7 @@ export class Cylinder {
     const usePilot = inj.pilotMg > 0 && ctx.pilotSepDeg > 0.2 && ctx.rpm < inj.pilotMaxRpm && mg > inj.pilotMg + 0.5;
     const pilotMg = usePilot ? inj.pilotMg : 0;
     const mainMg = mg - pilotMg;
-    const pInj = injPressure(inj, ctx.rpm, ctx.mgCommand > 0 ? ctx.mgCommand : mg);
+    const pInj = ctx.injPressureBar > 50 ? ctx.injPressureBar : 50;
     this.injPressure = pInj;
     const rate = inj.flowCoeff * Math.sqrt(pInj); // mg per ms
     const degPerMs = degPerMsOf(ctx.rpm);
@@ -227,7 +229,8 @@ export class Cylinder {
       plan.socMain = plan.soiMain + tauDeg;
       const frac = Math.min(1, tauDeg / Math.max(0.5, plan.injDurationDeg));
       let b = 0.85 * frac;
-      if (pilotBurning) b *= 0.6;
+      // two pilot injections (common rail) pre-heat more evenly → even less premixed burn
+      if (pilotBurning) b *= (this.def.injection.pilots ?? 1) >= 2 ? 0.45 : 0.6;
       plan.premixFraction = b < 0.08 ? 0.08 : b > 0.75 ? 0.75 : b;
     }
   }

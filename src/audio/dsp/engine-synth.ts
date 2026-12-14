@@ -17,6 +17,24 @@ export interface SynthEngineConfig {
   /** 'pumpe-duese' | 'common-rail-solenoid' | 'common-rail-piezo' | 'distributor-pump' */
   injection: string;
   turboBlades: number;
+  /** 1 = inline (one collector), 2 = V (one collector per bank, merged at the turbine) */
+  banks: number;
+  /** bank index per cylinder (0-based cylinder order) */
+  bankOf: number[];
+  /** downpipe length per bank (m) */
+  bankDownpipes: number[];
+  /** camshaft drive: toothed belt hiss or chain whir */
+  valvetrain: 'belt' | 'chain';
+  /** nominal engine air flow (kg/s) for intake/whoosh loudness */
+  flowRef: number;
+  turboRefRpm: number;
+  /** register twin turbo / electric compressor: blades (0 = not fitted) */
+  turbo2Blades: number;
+  turbo2RefRpm: number;
+  eBoostBlades: number;
+  eBoostMaxRpm: number;
+  /** teeth of the driving gear per forward gear (gear whine) */
+  meshTeeth: number[];
 }
 
 export type ProfileKey = keyof SoundProfile;
@@ -26,8 +44,7 @@ export const PROFILE_KEYS: ProfileKey[] = [
 ];
 
 const MAX_CYL = 16;
-/** teeth of the driving gear on the input shaft per gear (typical 5-speed FWD box) */
-const MESH_TEETH = [11, 18, 25, 31, 35];
+const MAX_BANKS = 2;
 const C_HOT = 520; // m/s speed of sound in the hot manifold
 const C_COOL = 420; // m/s in the cooler tail pipe
 
@@ -90,9 +107,13 @@ export class EngineSynth {
   private readonly runIn = new Float64Array(MAX_CYL);
   private readonly runArr = new Float64Array(MAX_CYL);
   private readonly runLoss: OnePoleLP[] = [];
-  private readonly downFwd: DelayLine;
-  private readonly downBwd: DelayLine;
-  private downLen = 0;
+  private readonly downFwd: DelayLine[] = [];
+  private readonly downBwd: DelayLine[] = [];
+  private readonly downLen = new Float64Array(MAX_BANKS);
+  private readonly bankScatter = new Float64Array(MAX_BANKS);
+  private readonly bankIn = new Float64Array(MAX_BANKS);
+  private readonly bankJ = new Float64Array(MAX_BANKS);
+  private readonly bankFrom = new Float64Array(MAX_BANKS);
   private readonly turbineLp: Biquad;
   private readonly turbineReflLp: OnePoleLP;
   private readonly pipe: DelayLine;
@@ -123,6 +144,8 @@ export class EngineSynth {
   private readonly valveRes: Resonator[] = [];
   private valveExc = 0;
   private readonly beltBp: Biquad;
+  private readonly chainBp: Biquad;
+  private chainPhase = 0;
 
   // intake + turbo
   private readonly intakeBp: Biquad;
@@ -132,6 +155,14 @@ export class EngineSynth {
   private whistlePhase = 0;
   private readonly whistleJitter: OnePoleLP;
   private readonly turboFreq: Smoother;
+  // second (register) turbo + electric compressor (4.0 TDI)
+  private readonly turbo2Rpm: Smoother;
+  private readonly turbo2Freq: Smoother;
+  private whistle2Phase = 0;
+  private readonly eRpm: Smoother;
+  private readonly ePow: Smoother;
+  private ePhase = 0;
+  private eMotorPhase = 0;
 
   // damage (phase 3): bearing knock, turbo grind, gasket hiss, failure clank
   private readonly knockRes: Resonator[] = [];
@@ -202,8 +233,10 @@ export class EngineSynth {
       this.runBwd.push(new DelayLine(0.012 * sr));
       this.runLoss.push(new OnePoleLP(sr).set(6000));
     }
-    this.downFwd = new DelayLine(0.02 * sr);
-    this.downBwd = new DelayLine(0.02 * sr);
+    for (let b = 0; b < MAX_BANKS; b++) {
+      this.downFwd.push(new DelayLine(0.03 * sr));
+      this.downBwd.push(new DelayLine(0.03 * sr));
+    }
     this.turbineLp = new Biquad(sr);
     this.turbineReflLp = new OnePoleLP(sr).set(2500);
     this.pipe = new DelayLine(0.05 * sr);
@@ -223,12 +256,17 @@ export class EngineSynth {
 
     this.valveRes.push(new Resonator(sr).set(2200, 0.003), new Resonator(sr).set(4800, 0.0015));
     this.beltBp = new Biquad(sr).bandpass(1800, 4);
+    this.chainBp = new Biquad(sr).bandpass(1200, 2.5);
 
     this.intakeBp = new Biquad(sr).bandpass(300, 1.2);
     this.intakeLp = new Biquad(sr).lowpass(1500, 0.7);
     this.whooshBp1 = new Biquad(sr).bandpass(1600, 0.8);
     this.whooshBp2 = new Biquad(sr).bandpass(3500, 1.2);
     this.whistleJitter = new OnePoleLP(sr).set(3);
+    this.turbo2Rpm = s(0.05);
+    this.turbo2Freq = s(0.04);
+    this.eRpm = s(0.03);
+    this.ePow = s(0.03);
 
     // rod knock: heavy metallic hit, low-mid block modes
     this.knockRes.push(new Resonator(sr).set(620, 0.012), new Resonator(sr).set(1450, 0.008), new Resonator(sr).set(2900, 0.004));
@@ -268,7 +306,14 @@ export class EngineSynth {
     for (let i = 0; i < cfg.cylinders; i++) {
       this.runLen[i] = Math.max(2, ((cfg.runnerLengths[i] ?? 0.35) / C_HOT) * this.sr);
     }
-    this.downLen = Math.max(2, (cfg.downpipe / C_HOT) * this.sr);
+    const nb = Math.max(1, Math.min(MAX_BANKS, cfg.banks));
+    for (let b = 0; b < MAX_BANKS; b++) {
+      this.downLen[b] = Math.max(2, Math.min(0.029 * this.sr, ((cfg.bankDownpipes[b] ?? cfg.downpipe) / C_HOT) * this.sr));
+      let n = 0;
+      for (let c = 0; c < cfg.cylinders; c++) if ((nb > 1 ? cfg.bankOf[c] : 0) === b) n++;
+      // scattering junction: N runners + 1 downpipe of equal impedance
+      this.bankScatter[b] = 2 / (n + 1);
+    }
     this.pipeLen = Math.max(2, ((2 * (cfg.midpipe + cfg.tailpipe)) / C_COOL) * this.sr);
     this.depthApplied = -1;
     this.resonanceApplied = -1;
@@ -294,6 +339,9 @@ export class EngineSynth {
     this.load.target = fr[AF.LOAD];
     this.boost.target = Math.max(0, fr[AF.BOOST]);
     this.turboRpm.target = fr[AF.TURBO_RPM];
+    this.turbo2Rpm.target = fr[AF.TURBO2_RPM];
+    this.eRpm.target = fr[AF.EBOOST_RPM];
+    this.ePow.target = fr[AF.EBOOST_POWER];
     this.airflow.target = fr[AF.AIRFLOW];
     this.starter.target = fr[AF.STARTER];
     this.vtg.target = fr[AF.VTG];
@@ -312,7 +360,8 @@ export class EngineSynth {
     this.whineDmg.target = fr[AF.WHINE_DMG];
     const g = fr[AF.GEAR] | 0;
     // mesh frequency of the engaged gear pair: input shaft speed × teeth of the driving gear
-    if (g > 0) this.meshF.target = (fr[AF.IN_RPM] / 60) * MESH_TEETH[Math.min(MESH_TEETH.length, g) - 1];
+    const mt = this.cfg.meshTeeth;
+    if (g > 0 && mt.length > 0) this.meshF.target = (fr[AF.IN_RPM] / 60) * mt[Math.min(mt.length, g) - 1];
     const grind = fr[AF.GRIND];
     if (this.lastGrind >= 0 && grind > this.lastGrind) this.crunchTarget = 1;
     this.lastGrind = grind;
@@ -351,7 +400,12 @@ export class EngineSynth {
     const evc = cfg.evcDeg;
     const nailDeg = 4; // combustion noise shortly after TDC
     const tickDeg = 700; // unit-injector plunger hit ~20° BTDC
-    const scatter = 2 / (nc + 1);
+    const nb = Math.max(1, Math.min(MAX_BANKS, cfg.banks));
+    const bankOf = cfg.bankOf;
+    const mergeG = nb > 1 ? Math.SQRT1_2 : 1;
+    const chain = cfg.valvetrain === 'chain';
+    const hasT2 = cfg.turbo2Blades > 0;
+    const hasE = cfg.eBoostBlades > 0;
 
     for (let s = 0; s < n; s++) {
       const rpm = this.rpm.next();
@@ -430,7 +484,7 @@ export class EngineSynth {
       }
 
       // --- exhaust pulses into runners ---
-      let toJunction = 0;
+      for (let b = 0; b < nb; b++) this.bankIn[b] = 0;
       for (let c = 0; c < nc; c++) {
         let p = 0;
         if (this.pulseA[c] > 0) {
@@ -442,18 +496,27 @@ export class EngineSynth {
         this.runIn[c] = p;
         const arr = this.runFwd[c].read(this.runLen[c]) * 0.98;
         this.runArr[c] = arr;
-        toJunction += arr;
+        this.bankIn[nb > 1 ? bankOf[c] : 0] += arr;
       }
-      const fromDown = this.downBwd.read(this.downLen) * 0.97;
-      const pJ = scatter * (toJunction + fromDown);
+      // one collector per bank (V engines: each bank only "hears" its own cylinders' uneven rhythm)
+      let atTurbine = 0;
+      for (let b = 0; b < nb; b++) {
+        const fromDown = this.downBwd[b].read(this.downLen[b]) * 0.97;
+        this.bankFrom[b] = fromDown;
+        this.bankJ[b] = this.bankScatter[b] * (this.bankIn[b] + fromDown);
+        atTurbine += this.downFwd[b].read(this.downLen[b]);
+      }
+      atTurbine *= mergeG;
       for (let c = 0; c < nc; c++) {
-        this.runBwd[c].push(pJ - this.runArr[c]);
+        this.runBwd[c].push(this.bankJ[nb > 1 ? bankOf[c] : 0] - this.runArr[c]);
         const back = this.runLoss[c].process(this.runBwd[c].read(this.runLen[c]));
         this.runFwd[c].push(this.runIn[c] + 0.55 * back);
       }
-      this.downFwd.push(pJ - fromDown);
-      const atTurbine = this.downFwd.read(this.downLen);
-      this.downBwd.push(this.turbineReflLp.process(atTurbine) * reflT);
+      const reflected = this.turbineReflLp.process(atTurbine) * reflT * mergeG;
+      for (let b = 0; b < nb; b++) {
+        this.downFwd[b].push(this.bankJ[b] - this.bankFrom[b]);
+        this.downBwd[b].push(reflected);
+      }
       const transmitted = this.turbineLp.process(atTurbine * (1 - reflT));
       // tail pipe standing waves
       const fb = this.pipeLp.process(this.pipe.read(this.pipeLen));
@@ -488,15 +551,21 @@ export class EngineSynth {
       // --- valve train + belt ---
       let mech = (this.valveRes[0].process(this.valveExc) + this.valveRes[1].process(this.valveExc) * 0.6) * 0.05;
       this.valveExc = 0;
-      mech += this.beltBp.process(this.noise.next()) * 0.05 * Math.min(1.2, rpm / 4000);
+      if (chain) {
+        // timing chain: whir at the crank-sprocket tooth frequency (19 teeth) + rattle band
+        this.chainPhase += Math.min(6000, (rpm / 60) * 19) / sr;
+        if (this.chainPhase >= 1) this.chainPhase -= 1;
+        const cs = Math.min(1.2, rpm / 4000);
+        mech += (Math.sin(2 * Math.PI * this.chainPhase) * 0.012 + this.chainBp.process(this.noise.next()) * 0.06) * cs;
+      } else mech += this.beltBp.process(this.noise.next()) * 0.05 * Math.min(1.2, rpm / 4000);
 
       // --- intake + turbo ---
       const firePhase = ((th * nc) / 720) % 1;
       const am = 0.55 + 0.45 * Math.cos(2 * Math.PI * firePhase);
-      const airN = air / 0.13;
+      const airN = air / cfg.flowRef;
       const intake = this.intakeLp.process(this.intakeBp.process(this.noise.next())) * am * Math.pow(Math.max(0, airN), 0.7) * 0.9;
 
-      const nRel = trpm / 170000;
+      const nRel = trpm / cfg.turboRefRpm;
       const jitter = this.whistleJitter.process(this.noise2.next()) * 0.004;
       this.turboFreq.target = (trpm / 60) * cfg.turboBlades;
       const fw = this.turboFreq.next() * (1 + jitter);
@@ -505,6 +574,31 @@ export class EngineSynth {
       const fadeHi = fw > 16000 ? Math.max(0, 1 - (fw - 16000) / 3000) : 1;
       const wp = 2 * Math.PI * this.whistlePhase;
       const whistle = (Math.sin(wp) + 0.25 * Math.sin(2 * wp)) * nRel * nRel * (0.35 + 0.65 * load) * fadeHi * 0.05;
+      let charge2 = 0;
+      const t2 = this.turbo2Rpm.next();
+      const eR = this.eRpm.next();
+      const eP = this.ePow.next();
+      if (hasT2) {
+        // second register turbo: its own whistle, slightly detuned against the first
+        const n2 = t2 / cfg.turbo2RefRpm;
+        this.turbo2Freq.target = (t2 / 60) * cfg.turbo2Blades;
+        const f2 = this.turbo2Freq.next() * (1 - jitter);
+        this.whistle2Phase += f2 / sr;
+        if (this.whistle2Phase >= 1) this.whistle2Phase -= 1;
+        const fade2 = f2 > 16000 ? Math.max(0, 1 - (f2 - 16000) / 3000) : 1;
+        charge2 += Math.sin(2 * Math.PI * this.whistle2Phase) * n2 * n2 * (0.35 + 0.65 * load) * fade2 * 0.045;
+      }
+      if (hasE) {
+        // electric compressor: high-pitched impeller + electric motor whine while it spools
+        const nE = eR / cfg.eBoostMaxRpm;
+        const fe = (eR / 60) * cfg.eBoostBlades;
+        this.ePhase += Math.min(18000, fe) / sr;
+        if (this.ePhase >= 1) this.ePhase -= 1;
+        this.eMotorPhase += Math.min(9000, (eR / 60) * 2) / sr;
+        if (this.eMotorPhase >= 1) this.eMotorPhase -= 1;
+        const fadeE = fe > 16000 ? Math.max(0, 1 - (fe - 16000) / 3000) : 1;
+        charge2 += (Math.sin(2 * Math.PI * this.ePhase) * fadeE * 0.035 + Math.sin(2 * Math.PI * this.eMotorPhase) * 0.02 * Math.min(1, eP * 1.5)) * nE * nE;
+      }
       const wn = this.noise.next();
       const whoosh = (this.whooshBp1.process(wn) + 0.6 * this.whooshBp2.process(wn)) *
         (0.35 * Math.max(0, airN) * (0.3 + boost) + 0.25 * boost * Math.max(0, 1 - load)) * 0.8;
@@ -600,7 +694,7 @@ export class EngineSynth {
 
       // --- mix ---
       let dry = exh * gExh + nail * gNail + tick * gTick + mech * gMech + intake * gIntake +
-        whistle * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech + dt * gMech;
+        (whistle + charge2) * gWhistle + whoosh * gWhoosh + st * gStarter + dmg * gMech + dt * gMech;
       dry = this.dc.process(dry);
       this.room.process(dry * 0.25);
       const m = gMaster * fade;

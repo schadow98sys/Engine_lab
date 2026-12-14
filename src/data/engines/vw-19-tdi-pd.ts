@@ -218,5 +218,6 @@ export const VW_19_TDI_PD: EngineDefinition = {
     clutch: { maxTorqueNm: 360, biteStart: 0.75, biteEnd: 0.25, heatCapacityJK: 2600, coolingWK: 12 },
     inertia: { gearboxInput: 0.012, wheels: 1.6, roller: 9 },
     rollerDiameter: 0.5,
+    meshTeeth: [11, 18, 25, 31, 35],
   },
 };

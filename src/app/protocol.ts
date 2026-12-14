@@ -64,6 +64,9 @@ export const SIM_RATES = [20000, 15000, 10000, 7500] as const;
  * Layout of the Float32Array the worker sends to the audio worklet (~250 Hz).
  * Fixed indices so the worklet never has to allocate or parse objects.
  */
+/** max. cylinders the audio frame carries per-cylinder data for */
+export const AF_MAX_CYL = 12;
+
 export const AF = {
   RPM: 0,
   CRANK: 1,
@@ -80,32 +83,37 @@ export const AF = {
   COOLANT: 12,
   VTG: 13,
   PEM: 14,
-  COMB_RATE: 15, // + cylinder index (4)
-  PEVO: 19, // + cylinder index (4)
-  MISFIRE: 23, // + cylinder index (4)
+  COMB_RATE: 15, // + cylinder index (12)
+  PEVO: 27, // + cylinder index (12)
+  MISFIRE: 39, // + cylinder index (12)
   /** damage sounds (phase 3) */
-  KNOCK: 27,
-  KNOCK_CYL: 28,
-  TURBO_GRIND: 29,
-  HISS: 30,
-  HISS_CYL: 31,
+  KNOCK: 51,
+  KNOCK_CYL: 52,
+  TURBO_GRIND: 53,
+  HISS: 54,
+  HISS_CYL: 55,
   /** counter: increments on every fatal failure (clank) */
-  FAIL: 32,
+  FAIL: 56,
   /** drivetrain on the roller (phase 3b) */
-  DT_ON: 33,
-  GEAR: 34,
+  DT_ON: 57,
+  GEAR: 58,
   /** gearbox input shaft rpm (from the wheels) */
-  IN_RPM: 35,
+  IN_RPM: 59,
   /** clutch torque / 250 Nm */
-  GEAR_LOAD: 36,
-  KMH: 37,
+  GEAR_LOAD: 60,
+  KMH: 61,
   /** clutch slip power, normalised 0..1 */
-  SLIP: 38,
+  SLIP: 62,
   /** counter: increments on every grinding shift (crunch) */
-  GRIND: 39,
+  GRIND: 63,
   /** damaged gear whine 0..1 */
-  WHINE_DMG: 40,
-  SIZE: 41,
+  WHINE_DMG: 64,
+  /** phase 4a: second (register) turbo and electric compressor shaft speeds (rpm) */
+  TURBO2_RPM: 65,
+  EBOOST_RPM: 66,
+  /** electric compressor motor power 0..1 */
+  EBOOST_POWER: 67,
+  SIZE: 68,
 } as const;
 
 /** Messages from main thread to the worklet (sound profile changes, analysis). */

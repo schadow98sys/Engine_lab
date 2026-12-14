@@ -34,7 +34,18 @@ export interface EngineDefinition {
   displayName: string;
   description: string;
   fuel: FuelType;
-  layout: 'inline';
+  layout: 'inline' | 'V';
+  /** V engines: angle between the banks (°) */
+  bankAngle?: number;
+  /**
+   * cylinder numbers (1-based) per bank, e.g. Audi V6: [[1,2,3],[4,5,6]]. Inline: one bank.
+   * Each bank has its own exhaust manifold (sound) and cylinder head (3D).
+   */
+  banks?: readonly (readonly number[])[];
+  /** camshaft drive (sound + service interval) */
+  valvetrainDrive?: 'belt' | 'chain';
+  /** second-order balance shafts (R4) */
+  balanceShafts?: boolean;
   cylinders: number;
   /** firing order, 1-based cylinder numbers */
   firingOrder: readonly number[];
@@ -70,6 +81,12 @@ export interface EngineDefinition {
     maxMg: number;
     /** pilot is dropped above this rpm (PD: hydraulic pilot persists, but gets weaker) */
     pilotMaxRpm: number;
+    /** number of pilot injections (common rail: 1–2; each splits the pilot quantity) */
+    pilots?: number;
+    /** common rail: rail pressure follows the rail map with this lag (s), pump limit (bar) */
+    rail?: { tauS: number; maxBar: number };
+    /** fixed per-cylinder delivery tolerance (distributor pump spreads more than unit injectors) */
+    cylinderTrims?: readonly number[];
   };
 
   /** volumetric efficiency over rpm (x) and intake manifold bar abs (y): physics, not ECU */
@@ -112,26 +129,26 @@ export interface EngineDefinition {
     cylinderHeat: readonly number[];
   };
 
-  turbo: {
-    /** shaft inertia kg m² */
-    inertia: number;
+  turbo: TurboSpec;
+  /**
+   * register (sequential) twin turbo: the second charger is switched in by exhaust/compressor
+   * valves (map boost.register). Phase 4a: 4.0 TDI.
+   */
+  turbo2?: TurboSpec;
+  /** electric compressor in series before the turbos (48 V), map boost.ebooster */
+  eBooster?: {
+    /** max electric power (W) */
+    powerW: number;
     maxRpm: number;
-    /** compressor pressure ratio ≈ 1 + prCoeff · (N / refRpm)² */
+    inertia: number;
+    /** pressure ratio ≈ 1 + prCoeff · (N / refRpm)² */
     prCoeff: number;
     refRpm: number;
-    compressorEff: number;
-    turbineEffPeak: number;
-    /** effective turbine flow area at VTG fully closed / open, m² */
-    areaClosed: number;
-    areaOpen: number;
-    /** bearing friction, W per (rad/s)² */
-    friction: number;
-    compressorBlades: number;
-    intercoolerEff: number;
-    /** VTG PI controller gains (per bar error) */
-    vtgKp: number;
-    vtgKi: number;
+    efficiency: number;
+    blades: number;
   };
+  /** service intervals (Phase 5 uses them; stored in the engine state) */
+  service?: { oilKm: number; oilMonths: number; timingBeltKm?: number; airFilterKm: number; fuelFilterKm: number; glowPlugsKm: number };
 
   friction: {
     /** FMEP bar = a + b·pmax(bar) + c·Sp + d·Sp² (Chen-Flynn form) */
@@ -157,7 +174,9 @@ export interface EngineDefinition {
   /** geometry used by the sound waveguide (m) */
   exhaust: {
     runnerLengths: readonly number[];
+    /** inline: one downpipe. V: per bank (manifold → turbo), the length difference gives the V its beat */
     downpipeLength: number;
+    bankDownpipes?: readonly number[];
     midpipeLength: number;
     tailpipeLength: number;
   };
@@ -183,8 +202,12 @@ export interface DrivetrainSpec {
   /** rolling resistance coefficient on the road; on the roller the tyre flexes more */
   rollRoad: number;
   rollRoller: number;
-  /** share of the weight on the driven axle (front-wheel drive) */
+  /** share of the weight on the driven axle (front-wheel drive); quattro: 1 */
   drivenAxleShare: number;
+  /** front-wheel drive (one roller set) or quattro (both axles on rollers) */
+  drive?: 'fwd' | 'awd';
+  /** teeth of the driving gear on the input shaft per gear (gear whine); default from the ratios */
+  meshTeeth?: readonly number[];
   /** load-dependent efficiency of gearbox + final drive per gear (direct-ish gear is best) */
   efficiency: readonly number[];
   /** speed-dependent drag of gearbox + axle at the wheels: c0 + c1·ω (Nm, ω in rad/s at the wheel) */
@@ -195,4 +218,30 @@ export interface DrivetrainSpec {
   inertia: { gearboxInput: number; wheels: number; roller: number };
   /** roller diameter (m) */
   rollerDiameter: number;
+}
+
+/** One turbocharger (VTG). */
+export interface TurboSpec {
+  /** shaft inertia kg m² */
+  inertia: number;
+  maxRpm: number;
+  /** compressor pressure ratio ≈ 1 + prCoeff · (N / refRpm)² */
+  prCoeff: number;
+  refRpm: number;
+  compressorEff: number;
+  turbineEffPeak: number;
+  /** effective turbine flow area at VTG fully closed / open, m² */
+  areaClosed: number;
+  areaOpen: number;
+  /** bearing friction, W per (rad/s)² */
+  friction: number;
+  compressorBlades: number;
+  intercoolerEff: number;
+  /** VTG PI controller gains (per bar error) */
+  vtgKp: number;
+  vtgKi: number;
+  /** nominal total engine air flow (kg/s) the intercooler / exhaust losses are scaled to (default 0.13) */
+  flowRef?: number;
+  /** exhaust manifold pressure (bar abs) above which the VTG opens to protect the engine (default 3.0) */
+  pemLimitBar?: number;
 }

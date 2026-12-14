@@ -23,7 +23,7 @@ function init(baseId: string, slotId: string, name: string): void {
   def = defForSlot(baseId, slotId, name);
   sim = new EngineSim(def);
   snap = sim.snapshot();
-  logRec = new LogRecorder(channelsFor(def.fuel, !!def.drivetrain));
+  logRec = new LogRecorder(channelsFor(def));
   pullRec = new PullRecorder(sim.geo.displacement * def.cylinders * 1000, def.cylinders);
   pullRec.tyreRadius = def.drivetrain?.tyreRadius ?? 0.3;
   setInterval(tick, 4);

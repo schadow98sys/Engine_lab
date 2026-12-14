@@ -1,15 +1,38 @@
-import type { EngineDefinition } from '../../data/engines/types';
+import type { EngineDefinition, TurboSpec } from '../../data/engines/types';
 import { AMB, CP_AIR, CP_EXH, R_AIR } from '../constants';
 
+const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+
 /**
- * VTG turbocharger + intercooler + manifolds (0D, quasi-steady with lags).
+ * Charging system: VTG turbocharger + intercooler + manifolds (0D, quasi-steady with lags).
+ * Optional (Phase 4a, 4.0 TDI):
+ *  - second VTG charger in register (sequential) arrangement. `registerCmd` 0…1 opens first the
+ *    exhaust valve (pre-spin of the second shaft), above 0.4 also the compressor valve.
+ *  - electric compressor (48 V) in series before the turbos, `eBoostCmd` 0…1 = motor power share.
  * Shaft dynamics are integrated as kinetic energy to stay robust at zero speed.
+ * Without turbo2/eBooster the maths is exactly the single-turbo model of phases 1–3b.
  */
 export class TurboSystem {
-  private readonly def: EngineDefinition['turbo'];
+  private readonly def: TurboSpec;
+  private readonly def2: TurboSpec | null;
+  private readonly eDef: EngineDefinition['eBooster'] | null;
+  private readonly flowRef: number;
+  private readonly pemLimitPa: number;
   /** shaft kinetic energy (J) */
   private energy = 0;
+  private energy2 = 0;
+  private energyE = 0;
   rpm = 0;
+  /** second (register) turbo shaft rpm, 0 without */
+  rpm2 = 0;
+  /** electric compressor rpm and actual motor power share (0…1), 0 without */
+  eRpm = 0;
+  ePowerRel = 0;
+  /** commands from the ECU (smoothed here, valves/motor have inertia) */
+  registerCmd = 0;
+  eBoostCmd = 0;
+  /** smoothed register valve position 0…1 */
+  register = 0;
   /** intake manifold (after intercooler) pressure Pa, temperature K */
   pIm = AMB.p;
   tIm = AMB.t + 5;
@@ -34,11 +57,21 @@ export class TurboSystem {
 
   constructor(def: EngineDefinition) {
     this.def = def.turbo;
+    this.def2 = def.turbo2 ?? null;
+    this.eDef = def.eBooster ?? null;
+    this.flowRef = def.turbo.flowRef ?? 0.13;
+    this.pemLimitPa = (def.turbo.pemLimitBar ?? 3.0) * 1e5;
   }
 
   reset(tAmbient: number): void {
     this.energy = 0;
+    this.energy2 = 0;
+    this.energyE = 0;
     this.rpm = 0;
+    this.rpm2 = 0;
+    this.eRpm = 0;
+    this.ePowerRel = 0;
+    this.register = 0;
     this.pIm = AMB.p;
     this.tIm = tAmbient;
     this.pEm = AMB.p;
@@ -56,42 +89,117 @@ export class TurboSystem {
    */
   step(dt: number, mAir: number, mFuel: number, tExhIn: number, boostTargetBarAbs: number, tAmbient: number, vtgPilot: number): void {
     const d = this.def;
+    const d2 = this.def2;
+    const fr = this.flowRef;
     this.massFlowAir = mAir;
-    // --- compressor ---
+
+    // --- electric compressor (series, before the turbos; bypass valve open when off) ---
+    let prE = 1;
+    let tIn = tAmbient;
+    const e = this.eDef;
+    if (e) {
+      const cmd = clamp01(this.eBoostCmd);
+      // motor current ramps in ~30 ms
+      this.ePowerRel += (cmd - this.ePowerRel) * Math.min(1, dt / 0.03);
+      const omE = (this.eRpm * Math.PI) / 30;
+      let pCompE = 0;
+      if (this.ePowerRel > 0.05) {
+        const nE = this.eRpm / e.refRpm;
+        prE = 1 + e.prCoeff * nE * nE;
+        const prExpE = Math.pow(prE, 0.2857) - 1;
+        pCompE = (mAir * CP_AIR * tAmbient * prExpE) / e.efficiency;
+        tIn = tAmbient * (1 + prExpE / e.efficiency);
+      }
+      const omMax = (e.maxRpm * Math.PI) / 30;
+      const fricE = (0.08 * e.powerW) / (omMax * omMax);
+      // motor power falls off above max speed (speed controller)
+      const pMotor = this.ePowerRel * e.powerW * 0.9 * (this.eRpm > e.maxRpm ? 0 : 1);
+      this.energyE += (pMotor - pCompE - fricE * omE * omE) * dt;
+      if (this.energyE < 0) this.energyE = 0;
+      this.eRpm = (Math.sqrt((2 * this.energyE) / e.inertia) * 30) / Math.PI;
+    }
+
+    // --- register valve (second turbo) ---
+    let regT = 0; // turbine side
+    let regC = 0; // compressor side
+    if (d2) {
+      this.register += (clamp01(this.registerCmd) - this.register) * Math.min(1, dt / 0.15);
+      regT = this.register;
+      regC = clamp01((this.register - 0.4) / 0.6);
+    }
+
+    // --- compressor(s) ---
     const nRel = this.rpm / d.refRpm;
-    const pr = 1 + d.prCoeff * nRel * nRel;
+    const pr1 = 1 + d.prCoeff * nRel * nRel;
+    let prT = pr1;
+    let pr2 = 1;
+    if (d2) {
+      const n2 = this.rpm2 / d2.refRpm;
+      pr2 = 1 + d2.prCoeff * n2 * n2;
+      // parallel compressors behind check valves: the weaker one is limited by the stronger
+      prT = pr1 * (1 - 0.5 * regC) + pr2 * 0.5 * regC;
+    }
+    const pr = prT * prE;
     this.compressorPr = pr;
-    const icLoss = 0.035e5 * Math.min(1, (mAir / 0.13) ** 2);
-    const pBoost = Math.max(AMB.p * 0.97, AMB.p * pr - icLoss - 0.01e5 * (mAir / 0.13));
+    const icLoss = 0.035e5 * Math.min(1, (mAir / fr) ** 2);
+    const pBoost = Math.max(AMB.p * 0.97, AMB.p * pr - icLoss - 0.01e5 * (mAir / fr));
     this.pIm += (pBoost - this.pIm) * Math.min(1, dt / 0.05);
-    const prExp = Math.pow(pr, 0.2857) - 1;
-    const effC = d.compressorEff * (this.damageEff < 1 ? 0.5 + 0.5 * this.damageEff : 1);
-    const tComp = tAmbient * (1 + prExp / effC);
+    const dmg = this.damageEff < 1 ? 0.5 + 0.5 * this.damageEff : 1;
+    const effC = d.compressorEff * dmg;
+    const prExp1 = Math.pow(pr1, 0.2857) - 1;
+    const share1 = 1 - 0.5 * regC;
+    let tComp = tIn * (1 + prExp1 / effC);
+    let pComp1 = (share1 * mAir * CP_AIR * tIn * prExp1) / effC;
+    let pComp2 = 0;
+    if (d2) {
+      const effC2 = d2.compressorEff * dmg;
+      const prExp2 = Math.pow(pr2, 0.2857) - 1;
+      pComp2 = (0.5 * regC * mAir * CP_AIR * tIn * prExp2) / effC2;
+      tComp = tComp * share1 + tIn * (1 + prExp2 / effC2) * (1 - share1);
+    }
     const tIat = tComp - d.intercoolerEff * (tComp - tAmbient);
     this.tIm += (tIat - this.tIm) * Math.min(1, dt / 2.0);
-    this.compressorPower = (mAir * CP_AIR * tAmbient * prExp) / effC;
+    this.compressorPower = pComp1 + pComp2;
 
-    // --- exhaust manifold + turbine (nozzle equation) ---
+    // --- exhaust manifold + turbine(s) (nozzle equation) ---
     const mExh = mAir + mFuel;
     this.tEm += (tExhIn - this.tEm) * Math.min(1, dt / 0.05);
-    const area = d.areaClosed + (d.areaOpen - d.areaClosed) * this.vtg;
-    const pOut = AMB.p + 0.12e5 * Math.min(1.5, (mExh / 0.13) ** 2);
+    const area1 = d.areaClosed + (d.areaOpen - d.areaClosed) * this.vtg;
+    const area2 = d2 ? regT * (d2.areaClosed + (d2.areaOpen - d2.areaClosed) * this.vtg) : 0;
+    const area = area1 + area2;
+    const pOut = AMB.p + 0.12e5 * Math.min(1.5, (mExh / fr) ** 2);
     const k = (mExh * Math.sqrt(R_AIR * this.tEm)) / area;
     const pEmTarget = Math.sqrt(pOut * pOut + k * k);
     this.pEm += (pEmTarget - this.pEm) * Math.min(1, dt / 0.02);
-    const prT = pOut / this.pEm;
-    const etaT = d.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm / 80000)) * this.damageEff;
-    this.turbinePower = mExh * CP_EXH * this.tEm * etaT * (1 - Math.pow(prT, 0.248));
+    const prTurb = pOut / this.pEm;
+    const expansion = 1 - Math.pow(prTurb, 0.248);
+    const f1 = area1 / area;
+    const etaT = d.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm / (d.maxRpm * 0.372))) * this.damageEff;
+    const pTurb1 = f1 * mExh * CP_EXH * this.tEm * etaT * expansion;
+    let pTurb2 = 0;
+    if (d2) {
+      const etaT2 = d2.turbineEffPeak * (0.75 + 0.25 * Math.min(1, this.rpm2 / (d2.maxRpm * 0.372))) * this.damageEff;
+      pTurb2 = (1 - f1) * mExh * CP_EXH * this.tEm * etaT2 * expansion;
+    }
+    this.turbinePower = pTurb1 + pTurb2;
 
-    // --- shaft ---
+    // --- shaft(s) ---
     const omega = (this.rpm * Math.PI) / 30;
-    this.energy += (this.turbinePower - this.compressorPower - d.friction * this.damageFriction * omega * omega) * dt;
+    this.energy += (pTurb1 - pComp1 - d.friction * this.damageFriction * omega * omega) * dt;
     if (this.energy < 0) this.energy = 0;
     const om = Math.sqrt((2 * this.energy) / d.inertia);
     // the shaft CAN overspeed (damage model); numerical cap far above the burst speed
     const cap = d.maxRpm * 1.3;
     this.rpm = Math.min(cap, (om * 30) / Math.PI);
     if (this.rpm >= cap) this.energy = 0.5 * d.inertia * ((cap * Math.PI) / 30) ** 2;
+    if (d2) {
+      const omega2 = (this.rpm2 * Math.PI) / 30;
+      this.energy2 += (pTurb2 - pComp2 - d2.friction * this.damageFriction * omega2 * omega2) * dt;
+      if (this.energy2 < 0) this.energy2 = 0;
+      const cap2 = d2.maxRpm * 1.3;
+      this.rpm2 = Math.min(cap2, (Math.sqrt((2 * this.energy2) / d2.inertia) * 30) / Math.PI);
+      if (this.rpm2 >= cap2) this.energy2 = 0.5 * d2.inertia * ((cap2 * Math.PI) / 30) ** 2;
+    }
 
     // --- VTG controller: feed-forward position + PI trim, exhaust back-pressure limit ---
     this.boostTargetPa = boostTargetBarAbs * 1e5;
@@ -100,9 +208,9 @@ export class TurboSystem {
     if (this.vtgI > 0.3) this.vtgI = 0.3;
     if (this.vtgI < -0.3) this.vtgI = -0.3;
     let vtg = vtgPilot - (d.vtgKp * errBar + this.vtgI);
-    const pemExcess = (this.pEm - 3.0e5) / 1e5;
+    const pemExcess = (this.pEm - this.pemLimitPa) / 1e5;
     if (pemExcess > 0) vtg += pemExcess * 1.5;
     if (this.pIm > this.boostTargetPa + 0.25e5) vtg = 1;
-    this.vtg += ((vtg < 0 ? 0 : vtg > 1 ? 1 : vtg) - this.vtg) * Math.min(1, dt / 0.08);
+    this.vtg += (clamp01(vtg) - this.vtg) * Math.min(1, dt / 0.08);
   }
 }

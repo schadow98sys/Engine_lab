@@ -1,3 +1,5 @@
+import type { EngineDefinition } from '../../data/engines/types';
+
 /**
  * Kennfeld-System: generische Tabellen-Definitionen, unabhängig vom Kraftstoff.
  * Werte liegen flach (row-major) vor: v[row * x.length + col].
@@ -24,7 +26,7 @@ export interface TableData {
 export type TableGroup = 'FUEL' | 'TIMING' | 'BOOST' | 'EMISSION' | 'START / IDLE' | 'IGNITION' | 'IDLE';
 
 /** Live-Kacheln über dem Grid (alle Werte aus der Simulation). */
-export type TileId = 'rpm' | 'boost' | 'lambda' | 'soi' | 'mg' | 'egt' | 'vtg' | 'egr' | 'air' | 'pmax' | 'duration' | 'coolant' | 'pedal' | 'pilot';
+export type TileId = 'rpm' | 'boost' | 'lambda' | 'soi' | 'mg' | 'egt' | 'vtg' | 'egr' | 'air' | 'pmax' | 'duration' | 'coolant' | 'pedal' | 'pilot' | 'rail' | 'charge';
 
 /** Werkzeuge, die mit echten Messungen arbeiten. */
 export type QuickTuneKind = 'soi-mbt' | 'vtg-actual' | 'lambda' | 'duration-match';
@@ -48,6 +50,8 @@ export interface TableSpec {
   quickTuneNone?: string;
   fixFromPull?: boolean;
   learn?: boolean;
+  /** only engines this returns true for have the table (injection system, charging) */
+  when?: (def: EngineDefinition) => boolean;
 }
 
 /** Ein Satz Kennfelder für einen Motor ("Serie", "Stage 1", …). */

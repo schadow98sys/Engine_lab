@@ -1,6 +1,6 @@
 import type { EngineDefinition } from '../../data/engines/types';
 import { AFR_STOICH_DIESEL } from '../constants';
-import { mgFromDuration } from '../engine/injection';
+import { injPressure, mgFromDuration } from '../engine/injection';
 import { LiveTable } from '../maps/lookup';
 
 export interface EcuInputs {
@@ -25,9 +25,16 @@ export class DieselMaps {
   readonly demand: LiveTable;
   readonly torque: LiveTable;
   readonly smoke: LiveTable;
-  readonly duration: LiveTable;
+  /** PD only */
+  readonly duration: LiveTable | null;
+  /** common rail only */
+  readonly rail: LiveTable | null;
   readonly soi: LiveTable;
-  readonly pilot: LiveTable;
+  /** engines with pilot injection only (VP44 has none) */
+  readonly pilot: LiveTable | null;
+  /** register twin turbo / electric compressor only */
+  readonly register: LiveTable | null;
+  readonly ebooster: LiveTable | null;
   readonly boostTarget: LiveTable;
   readonly vtg: LiveTable;
   readonly boostLimit: LiveTable;
@@ -44,12 +51,18 @@ export class DieselMaps {
       if (!d) throw new Error(`Tabelle ${id} fehlt in ${def.id}`);
       return new LiveTable(d.x, d.y, d.v);
     };
+    const opt = (id: string, needed: boolean) => (needed ? mk(id) : null);
+    const sys = def.injection.system;
+    const cr = sys === 'common-rail-solenoid' || sys === 'common-rail-piezo';
     this.demand = mk('fuel.demand');
     this.torque = mk('fuel.torque');
     this.smoke = mk('fuel.smoke');
-    this.duration = mk('fuel.duration');
+    this.duration = opt('fuel.duration', sys === 'pumpe-duese');
+    this.rail = opt('fuel.rail', cr);
     this.soi = mk('timing.soi');
-    this.pilot = mk('timing.pilot');
+    this.pilot = opt('timing.pilot', def.injection.pilotMg > 0);
+    this.register = opt('boost.register', !!def.turbo2);
+    this.ebooster = opt('boost.ebooster', !!def.eBooster);
     this.boostTarget = mk('boost.target');
     this.vtg = mk('boost.vtg');
     this.boostLimit = mk('boost.limit');
@@ -57,12 +70,15 @@ export class DieselMaps {
     this.glow = mk('start.glow');
     this.startMg = mk('start.mg');
     this.idle = mk('idle.target');
-    this.byId = new Map([
+    const all: [string, LiveTable | null][] = [
       ['fuel.demand', this.demand], ['fuel.torque', this.torque], ['fuel.smoke', this.smoke],
-      ['fuel.duration', this.duration], ['timing.soi', this.soi], ['timing.pilot', this.pilot],
+      ['fuel.duration', this.duration], ['fuel.rail', this.rail], ['timing.soi', this.soi], ['timing.pilot', this.pilot],
       ['boost.target', this.boostTarget], ['boost.vtg', this.vtg], ['boost.limit', this.boostLimit],
+      ['boost.register', this.register], ['boost.ebooster', this.ebooster],
       ['egr.rate', this.egr], ['start.glow', this.glow], ['start.mg', this.startMg], ['idle.target', this.idle],
-    ]);
+    ];
+    this.byId = new Map();
+    for (const [id, tab] of all) if (tab) this.byId.set(id, tab);
   }
 
   /** overwrite one table in place (no allocation in the physics loop afterwards) */
@@ -104,6 +120,13 @@ export class DieselEcu {
   boostProtect = false;
   egtProtect = false;
   injectorLimit = false;
+  /** injection pressure the injectors see now (bar): PD/VP from the pump model, CR = actual rail pressure */
+  injPressureBar = 0;
+  /** common rail: rail pressure target (bar), 0 for other systems */
+  railTargetBar = 0;
+  /** register valve command 0…1 and electric compressor power command 0…1 (to the charging system) */
+  registerCmd = 0;
+  eBoostCmd = 0;
   private boostOverTime = 0;
   private boostOkTime = 0;
   private idleI = 4;
@@ -122,6 +145,10 @@ export class DieselEcu {
     this.egtProtect = false;
     this.boostOverTime = 0;
     this.boostOkTime = 0;
+    this.injPressureBar = 0;
+    this.railTargetBar = 0;
+    this.registerCmd = 0;
+    this.eBoostCmd = 0;
   }
 
   glowTimeFor(coolantC: number): number {
@@ -204,10 +231,25 @@ export class DieselEcu {
     this.mgCommand = mg;
     this.limiter = lim;
 
-    // --- PD element: duration from the map → delivered quantity ---
+    // --- injection pressure ---
+    const inj = def.injection;
+    if (m.rail && inj.rail) {
+      // common rail: the high-pressure pump is driven by the engine and needs time to build up pressure
+      const target = inp.rpm > 50 && inp.fuelEnable ? Math.min(inj.rail.maxBar, m.rail.lookup(inp.rpm, mg)) : 0;
+      this.railTargetBar = target;
+      const pumpMax = inj.rail.maxBar * Math.min(1, inp.rpm / 700);
+      const goal = target < pumpMax ? target : pumpMax;
+      this.injPressureBar += (goal - this.injPressureBar) * Math.min(1, dt / (goal > this.injPressureBar ? inj.rail.tauS : inj.rail.tauS * 0.5));
+    } else {
+      this.railTargetBar = 0;
+      this.injPressureBar = mg > 0 ? injPressure(inj, inp.rpm, mg) : 0;
+    }
+
+    // --- delivered quantity: PD from the duration map, CR/VP44 meter the commanded quantity ---
     if (mg > 0) {
-      this.durationDeg = lim === 'cranking' ? 0 : Math.max(0, m.duration.lookup(inp.rpm, mg));
-      let act = lim === 'cranking' ? mg : mgFromDuration(def.injection, inp.rpm, mg, this.durationDeg);
+      const dur = m.duration;
+      this.durationDeg = lim === 'cranking' || !dur ? 0 : Math.max(0, dur.lookup(inp.rpm, mg));
+      let act = lim === 'cranking' || !dur ? mg : mgFromDuration(def.injection, inp.rpm, mg, this.durationDeg);
       this.injectorLimit = act > def.injection.maxMg;
       if (act > def.injection.maxMg) act = def.injection.maxMg;
       this.mgActual = act;
@@ -219,8 +261,16 @@ export class DieselEcu {
 
     const soiCold = Math.max(0, 80 - inp.coolantC) * def.ecu.soiColdAdvancePerK;
     this.soiBtdc = m.soi.lookup(inp.rpm, mg) + soiCold + this.soiTrim;
-    this.pilotSepDeg = Math.max(0, m.pilot.lookup(inp.rpm, mg));
+    this.pilotSepDeg = m.pilot ? Math.max(0, m.pilot.lookup(inp.rpm, mg)) : 0;
     this.boostTargetBar = m.boostTarget.lookup(inp.rpm, mg);
+    const running = inp.fuelEnable && !inp.cranking && inp.rpm > 400;
+    this.registerCmd = running && m.register ? Math.min(1, Math.max(0, m.register.lookup(inp.rpm) / 100)) : 0;
+    if (running && m.ebooster) {
+      // the electric compressor only runs while boost is missing (turbo lag)
+      const deficit = this.boostTargetBar - inp.mapBarAbs;
+      const want = Math.min(1, Math.max(0, (deficit - 0.05) / 0.3));
+      this.eBoostCmd = want * Math.min(1, Math.max(0, m.ebooster.lookup(inp.rpm) / 100));
+    } else this.eBoostCmd = 0;
     this.vtgPilot = 1 - Math.min(100, Math.max(0, m.vtg.lookup(inp.rpm, mg))) / 100;
     // EGR only with a warm-ish, running engine
     const egrPct = inp.fuelEnable && !inp.cranking && inp.coolantC > 15 ? m.egr.lookup(inp.rpm, mg) : 0;

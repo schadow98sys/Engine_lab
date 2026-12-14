@@ -108,7 +108,7 @@ export class AppController {
     // must be the first message: the worker builds the engine from it
     this.send({ type: 'init', baseId: def.baseId ?? def.id, slotId: def.id, name: def.displayName });
     this.maps = new MapManager(def, (m) => this.send(m));
-    this.logChannels = channelsFor(def.fuel, !!def.drivetrain);
+    this.logChannels = channelsFor(def);
     this.log = new LogBuffer(this.logChannels.length);
     this.runs = new RunManager(def.id);
     this.worker.onmessage = (ev: MessageEvent<WorkerToMain>) => {

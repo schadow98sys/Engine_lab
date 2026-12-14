@@ -3,12 +3,22 @@ import { DIESEL_TABLES } from './diesel-tables';
 import { PETROL_TABLES } from './petrol-tables';
 import type { MapExport, MapSet, TableSpec } from './types';
 
-/** Der passende Tabellensatz wird allein über die Kraftstoffart gewählt. */
-export function tablesFor(def: Pick<EngineDefinition, 'fuel'>): readonly TableSpec[] {
-  return def.fuel === 'diesel' ? DIESEL_TABLES : PETROL_TABLES;
+const cache = new WeakMap<EngineDefinition, readonly TableSpec[]>();
+
+/**
+ * Tabellensatz nach Kraftstoff, gefiltert nach Einspritzsystem und Aufladung
+ * (PD-Dauer nur bei Pumpe-Düse, Raildruck nur bei Common Rail, Register nur beim Biturbo …).
+ */
+export function tablesFor(def: EngineDefinition): readonly TableSpec[] {
+  let t = cache.get(def);
+  if (!t) {
+    t = (def.fuel === 'diesel' ? DIESEL_TABLES : PETROL_TABLES).filter((s) => !s.when || s.when(def));
+    cache.set(def, t);
+  }
+  return t;
 }
 
-export function specById(def: Pick<EngineDefinition, 'fuel'>, id: string): TableSpec | undefined {
+export function specById(def: EngineDefinition, id: string): TableSpec | undefined {
   return tablesFor(def).find((t) => t.id === id);
 }
 

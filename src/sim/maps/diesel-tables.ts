@@ -1,4 +1,9 @@
+import type { EngineDefinition } from '../../data/engines/types';
 import type { TableSpec } from './types';
+
+const isPd = (d: EngineDefinition): boolean => d.injection.system === 'pumpe-duese';
+const isCr = (d: EngineDefinition): boolean => d.injection.system === 'common-rail-solenoid' || d.injection.system === 'common-rail-piezo';
+const hasPilot = (d: EngineDefinition): boolean => d.injection.pilotMg > 0;
 
 /**
  * Diesel-Kennfelder (EDC-Struktur, vereinfacht). Die Reihenfolge ist die Anzeige-Reihenfolge.
@@ -34,6 +39,15 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     help: 'Einspritzdauer, mit der das Pumpe-Düse-Element die Wunschmenge liefern soll. Die Simulation rechnet daraus die echte Ist-Menge: längere Dauer = mehr Diesel als angefordert, späteres Brennende, höhere Abgastemperatur.',
     tiles: ['rpm', 'mg', 'duration', 'lambda', 'egt', 'soi', 'boost', 'pmax'],
     quickTune: 'duration-match',
+    when: isPd,
+  },
+  {
+    id: 'fuel.rail', group: 'FUEL', title: 'Raildruck-Soll', unit: 'bar', decimals: 0, step: 50, min: 200, max: 2200,
+    xAxis: 'rpm', yAxis: 'mg',
+    help: 'Common Rail: Druck im Verteilerrohr, den die Hochdruckpumpe halten soll. Mehr Druck = feinerer Strahl, schnellere Verbrennung, weniger Rauch, aber härteres Nageln. Die Pumpe hat ein Limit und braucht kurz, bis der Druck da ist.',
+    tiles: ['rpm', 'mg', 'rail', 'lambda', 'pmax', 'egt', 'soi', 'boost'],
+    quickTuneNone: 'Kein Messziel: Raildruck ist eine Abwägung zwischen Rauch und Geräusch.',
+    when: isCr,
   },
   {
     id: 'timing.soi', group: 'TIMING', title: 'Spritzbeginn', unit: '°v.OT', decimals: 1, step: 0.5, min: -6, max: 28,
@@ -48,6 +62,7 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     help: 'Abstand der Voreinspritzung vor der Haupteinspritzung. Die Voreinspritzung wärmt den Brennraum vor, dadurch nagelt der Motor weicher. 0 = Voreinspritzung aus (hart und laut).',
     tiles: ['rpm', 'mg', 'pilot', 'soi', 'pmax', 'egt', 'lambda', 'boost'],
     quickTuneNone: 'Kein Messziel: Pilot-Abstand ist eine Abwägung zwischen Geräusch und Verbrauch.',
+    when: hasPilot,
   },
   {
     id: 'boost.target', group: 'BOOST', title: 'Ladedruck-Soll', unit: 'bar abs', decimals: 2, step: 0.05, min: 0.9, max: 3.2,
@@ -70,6 +85,22 @@ export const DIESEL_TABLES: readonly TableSpec[] = [
     help: 'Schutzgrenze: liegt der Ladedruck länger als 0,5 s darüber, nimmt das Steuergerät Menge weg und die BOOST-Lampe geht an.',
     tiles: ['rpm', 'boost', 'vtg', 'mg', 'lambda', 'egt', 'air', 'pmax'],
     quickTuneNone: 'Kein Messziel: das ist eine Schutzgrenze.',
+  },
+  {
+    id: 'boost.register', group: 'BOOST', title: 'Register-Umschaltung', unit: '%', decimals: 0, step: 5, min: 0, max: 100,
+    xAxis: 'rpm',
+    help: 'Biturbo in Registerschaltung: unten arbeitet nur der erste Lader. Mit steigendem Wert öffnet erst die Abgasklappe (zweiter Lader dreht vor), ab 40 % auch die Verdichterklappe, bei 100 % arbeiten beide voll. Zu früh = Ladedruckloch, zu spät = erster Lader läuft am Limit.',
+    tiles: ['rpm', 'boost', 'charge', 'vtg', 'egt', 'lambda', 'mg', 'air'],
+    quickTuneNone: 'Kein Messziel: such den Umschaltpunkt im Log (Ladedruck-Einbruch).',
+    when: (d) => !!d.turbo2,
+  },
+  {
+    id: 'boost.ebooster', group: 'BOOST', title: 'E-Verdichter', unit: '% Leistung', decimals: 0, step: 5, min: 0, max: 100,
+    xAxis: 'rpm',
+    help: 'Elektrischer Verdichter (48 V) vor den Turbos. Er läuft nur, wenn Ladedruck fehlt, und füllt das Turboloch beim Anfahren. Der Wert ist die maximale Motorleistung pro Drehzahl.',
+    tiles: ['rpm', 'boost', 'charge', 'vtg', 'lambda', 'mg', 'egt', 'air'],
+    quickTuneNone: 'Kein Messziel.',
+    when: (d) => !!d.eBooster,
   },
   {
     id: 'egr.rate', group: 'EMISSION', title: 'AGR-Rate', unit: '%', decimals: 0, step: 1, min: 0, max: 50,
